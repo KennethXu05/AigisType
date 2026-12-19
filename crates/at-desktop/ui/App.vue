@@ -1,0 +1,342 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, ref } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
+
+type Contact = { id: string; sid: string; revision: number; label: string; alias: string; fingerprint: string; active: boolean; pinned: boolean; groups: string[] }
+type ContactRow = Contact & { waiting?: boolean; hint?: string }
+type Pair = { h: string; code: string; sid: string; fingerprint: string; state: string }
+type Preview = { kind: 'init' | 'response' | 'direct'; fingerprint: string | null }
+type Snapshot = { unlocked: boolean; exists: boolean; profile: string; identity: string | null; contacts: Contact[]; pending: Pair[]; shift: boolean; conflicts: string[]; no_hotkeys: boolean }
+
+const desktop = getCurrentWebviewWindow()
+const initial: Snapshot = { unlocked: false, exists: true, profile: '', identity: null, contacts: [], pending: [], shift: false, conflicts: [], no_hotkeys: false }
+const state = ref<Snapshot>(initial)
+const status = ref('')
+const error = ref(false)
+const busy = ref(false)
+const ready = ref(false)
+const preview = ref<Preview | null>(null)
+const invite = ref<string | null>(null)
+const aliases = ref<Record<string, string>>({})
+const replace = ref('')
+const edit = ref<Contact | null>(null)
+const aliasEdit = ref('')
+const pinnedEdit = ref(false)
+const groupsEdit = ref('')
+const search = ref('')
+let touched = -Infinity
+let refreshId = 0
+let viewId: number | null = null
+let holdSerial = 0
+
+const modal = ref<HTMLDialogElement | null>(null)
+const confirmText = ref('')
+let confirmResolver: ((accepted: boolean) => void) | null = null
+
+const hotkey = (key: string) => 'Ctrl+Alt+' + (state.value.shift ? 'Shift+' : '') + key
+const established = computed(() => state.value.contacts.filter(contact => contact.active))
+// Waiting rows are display-only. The backend only accepts actual send targets.
+const rows = computed<ContactRow[]>(() => {
+  const { contacts, pending } = state.value
+  const result: ContactRow[] = contacts.filter(c => c.active)
+  for (const pair of pending) {
+    const waiting = pair.state === 'WAIT_FIRST_B'
+    const target = contacts.find(c => !c.active && c.sid === pair.sid)
+    if (!waiting && !target) continue
+    const fingerprint = pair.fingerprint.slice(-8).toUpperCase()
+    const alias = aliases.value[pair.h]?.trim() || ''
+    const label = alias || '待确认联系人 · ' + fingerprint
+    const hint = waiting ? '查看对方的第一条密文后可回复'
+      : pair.state === 'WAIT_REPLY_A' ? '已生成首条密文 · 等待对方回复' : '可发送首条消息'
+    result.push({
+      id: pair.fingerprint, sid: pair.sid, revision: 0, active: false, pinned: false,
+      groups: [], fingerprint, ...target, alias, label, waiting, hint,
+    })
+  }
+  return result
+})
+const waitingOnly = computed(() => rows.value.length > 0 && rows.value.every(row => row.waiting))
+const filtered = computed(() => {
+  const query = search.value.trim().toLowerCase()
+  return rows.value.filter(contact => !query || contact.label.toLowerCase().includes(query) || contact.id.toLowerCase().includes(query) || contact.groups.some(group => group.toLowerCase().includes(query)))
+})
+const stateNames: Record<string, string> = { CHECK_A: '待核对', CHECK_B: '待核对', READY_A: '可发首条消息', WAIT_FIRST_B: '等待查看首条密文', WAIT_REPLY_A: '等待对方回复' }
+
+function note(text: string, failed = false) { status.value = text; error.value = failed }
+function report(problem: unknown) { note(typeof problem === 'string' ? problem : '操作失败，请重试。', true) }
+
+async function refresh() {
+  const request = ++refreshId
+  const value = await invoke<Snapshot>('snapshot')
+  if (request !== refreshId) return
+  state.value = value
+  ready.value = true
+  if (!value.unlocked) clearPrivate()
+}
+
+function clearPrivate() {
+  preview.value = null
+  invite.value = null
+  aliases.value = {}
+  replace.value = ''
+  edit.value = null
+  aliasEdit.value = ''
+  groupsEdit.value = ''
+  pinnedEdit.value = false
+  search.value = ''
+  endHold()
+  resolveConfirm(false)
+}
+
+function softRefresh() { void refresh().catch(report) }
+
+async function execute<T>(name: string, args?: Record<string, unknown>, finish?: (value: T) => void) {
+  if (busy.value) return
+  busy.value = true
+  try {
+    const result = await invoke<T>(name, args)
+    finish?.(result)
+    await refresh()
+  } catch (problem) {
+    report(problem)
+    softRefresh()
+  } finally { busy.value = false }
+}
+
+function touch() {
+  if (!state.value.unlocked || performance.now() - touched < 1500) return
+  touched = performance.now()
+  void invoke('activity').catch(() => {})
+}
+
+function ask(message: string): Promise<boolean> {
+  resolveConfirm(false)
+  confirmText.value = message
+  modal.value?.showModal()
+  return new Promise(resolve => { confirmResolver = resolve })
+}
+function resolveConfirm(accepted: boolean) {
+  const resolve = confirmResolver
+  confirmResolver = null
+  if (modal.value?.open) modal.value.close()
+  resolve?.(accepted)
+}
+
+async function closeContacts() {
+  if (busy.value) return
+  search.value = ''
+  edit.value = null
+  await invoke('hide_contacts').catch(report)
+}
+
+async function choose(contact: ContactRow) {
+  if (busy.value || contact.waiting) return
+  await execute('select_recipient', { sid: contact.sid, revision: contact.revision }, () => {
+    search.value = ''
+    edit.value = null
+    note('')
+  })
+}
+
+async function createInvite() {
+  if (replace.value && !await ask('新配对完成后将撤销旧会话，旧密文可能无法再读。继续吗？')) return
+  await execute<{ h: string } | null>('new_invite', { replace: replace.value || null }, value => {
+    if (value) { invite.value = value.h; note('邀请文件已保存。请手动发送给对方。') }
+  })
+}
+function stageFile() {
+  void execute<Preview | null>('import_file', undefined, value => {
+    if (value) { preview.value = value; note('请确认这份文件。') }
+  })
+}
+async function applyImport(invitation: boolean) {
+  if (invitation && replace.value && !await ask('新配对完成后将撤销旧会话。继续吗？')) return
+  await execute<boolean>('accept_import', { invitation, replace: invitation ? replace.value || null : null }, value => {
+    if (value) {
+      preview.value = null
+      note(invitation ? '应答文件已保存。请发回给对方，并核对完整安全码。' : '已验证应答。请经可信渠道核对完整安全码。')
+    }
+  })
+}
+function confirmPair(pair: Pair, same: boolean) {
+  void execute('confirm', { hid: pair.h, same, alias: aliases.value[pair.h] ?? '' }, () => {
+    note(same ? '已记录本机核对。首条有效正文会完成密钥确认。' : '已取消配对。')
+  })
+}
+function prepareEdit(contact: Contact) {
+  edit.value = contact
+  void nextTick(() => document.getElementById('contact-alias')?.focus())
+  aliasEdit.value = contact.alias
+  pinnedEdit.value = contact.pinned
+  groupsEdit.value = contact.groups.join('，')
+}
+function saveEdit() {
+  if (!edit.value) return
+  void execute('rename', {
+    identity: edit.value.id, alias: aliasEdit.value, pinned: pinnedEdit.value,
+    groups: [...new Set(groupsEdit.value.split(/[，,]/).map(group => group.trim()).filter(Boolean))],
+  }, () => { edit.value = null; note('已保存本机备注与分组。') })
+}
+async function revokeContact(contact: Contact) {
+  if (!await ask('撤销与“' + contact.label + '”的会话？撤销后本机将无法查看该会话的历史密文。')) return
+  await execute('revoke', { identity: contact.id, sid: contact.sid }, () => {
+    edit.value = null
+    note('已撤销会话。')
+  })
+}
+
+async function startHold(keyboard = false) {
+  const serial = ++holdSerial
+  try {
+    const id = await invoke<number | null>('begin_file_view', { keyboard })
+    if (id === null) return
+    if (serial !== holdSerial) await invoke('end_file_view', { id })
+    else viewId = id
+  } catch (problem) { report(problem) }
+}
+function endHold() {
+  holdSerial++
+  if (viewId !== null) {
+    const id = viewId
+    viewId = null
+    void invoke('end_file_view', { id }).catch(() => {})
+  }
+}
+
+onMounted(async () => {
+  // Each event targets this webview label only.
+  void desktop.listen('aigis-open', () => {
+    touch()
+    softRefresh()
+  })
+  void desktop.listen('aigis-changed', softRefresh)
+  void desktop.listen('aigis-locked', () => { clearPrivate(); note('已锁定。'); softRefresh() })
+  void desktop.listen('aigis-close-request', () => { void closeContacts() })
+  void desktop.listen<Preview>('aigis-import', event => { preview.value = event.payload })
+  void desktop.listen<string>('aigis-error', event => report(event.payload))
+  window.addEventListener('blur', endHold)
+  window.addEventListener('pointerup', endHold)
+  window.addEventListener('keyup', event => { if (event.key === ' ') endHold() })
+  await refresh().catch(report)
+  await invoke('window_ready').catch(() => {})
+})
+
+</script>
+
+<template>
+  <div class="shell" @pointerdown="touch" @keydown="touch" @keydown.esc="!$event.isComposing && !modal?.open && closeContacts()">
+    <header>
+      <svg width="32" height="38" viewBox="0 0 32 38" aria-hidden="true">
+        <path d="M16 1 31 7v11q0 11-15 19Q1 29 1 18V7Z" fill="#c4efda"/>
+        <path d="m9 25 7-16 7 16m-11-5h8" fill="none" stroke="#164338" stroke-width="2.5"/>
+      </svg>
+      <strong>AigisType</strong>
+      <span class="profile-name" :title="state.profile">{{ state.profile }}</span>
+      <button v-if="state.unlocked" class="lock" @click="execute('lock')">
+        <svg width="17" height="19" viewBox="0 0 18 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+          <rect x="2" y="8" width="14" height="11" rx="2"/><path d="M5 8V5a4 4 0 0 1 8 0v3"/>
+        </svg>锁定
+      </button>
+    </header>
+    <main>
+      <div v-if="state.conflicts.length" role="status" class="warning">被占用的快捷键：{{ state.conflicts.map(hotkey).join('、') }}。仍可使用窗口与托盘。</div>
+      <div v-if="state.no_hotkeys" class="warning">此实例未注册全局快捷键，可通过文件导入查看。</div>
+
+      <section v-if="!state.unlocked" class="unlock-card">
+        <p>{{ state.exists ? '解锁后恢复本机联系人，并继续查看已建立会话的历史密文。' : '为当前 Windows 用户创建本机身份和加密资料库。' }}</p>
+        <button class="primary" :disabled="busy || !ready" @click="execute('unlock', { create: !state.exists }, () => note('资料库已解锁。'))">{{ state.exists ? '解锁' : '创建资料库' }}</button>
+      </section>
+
+      <section v-else class="contacts">
+        <div class="section-head">
+          <h1>联系人</h1>
+          <button class="link" :disabled="busy" @click="createInvite">＋ 新建配对</button>
+          <button class="link" :disabled="busy" @click="stageFile">导入文件</button>
+          <button v-if="invite" class="quiet" :disabled="busy" @click="execute('resend', { hid: invite, response: false }, () => note('原邀请已保存。'))">重存邀请</button>
+        </div>
+        <details v-if="established.length" class="replacement">
+          <summary>重新配对</summary>
+          <label for="replacement">待替换会话</label>
+          <select id="replacement" v-model="replace"><option value="">新联系人</option><option v-for="contact in established" :key="contact.sid" :value="contact.sid">{{ contact.label }} · {{ contact.fingerprint }}</option></select>
+        </details>
+
+        <article v-if="preview" class="card">
+          <strong>{{ preview.kind === 'init' ? '配对邀请' : preview.kind === 'response' ? '配对应答' : '正文密文文件' }}</strong>
+          <p v-if="preview.fingerprint" class="fingerprint">{{ preview.fingerprint }}</p>
+          <p v-else-if="preview.kind === 'response'">确认处理这份应答，再与对方核对完整安全码。</p>
+          <p v-else>按住下方按钮临时查看，可用鼠标或空格键。</p>
+          <div class="row">
+            <button v-if="preview.kind !== 'direct'" class="primary" :disabled="busy" @click="applyImport(preview.kind === 'init')">{{ preview.kind === 'init' ? '接受并保存应答' : '处理应答' }}</button>
+            <button v-else class="primary" @pointerdown.left.prevent="startHold(false)" @pointerleave="endHold"
+              @keydown.space.prevent="!$event.repeat && startHold(true)" @keyup.space.prevent="endHold">按住查看</button>
+            <button class="quiet" @click="preview = null; endHold()">关闭预览</button>
+          </div>
+        </article>
+
+        <article v-for="pair in state.pending" :key="pair.h" class="card pairing">
+          <div class="card-title"><strong>核对安全码</strong><span class="badge">{{ stateNames[pair.state] ?? pair.state }}</span></div>
+          <div class="safety-code" aria-label="完整安全码">{{ pair.code }}</div>
+          <template v-if="pair.state.startsWith('CHECK_')">
+            <p>请通过当面或已确认身份的独立渠道核对全部 8 组字符。</p>
+            <label class="field-label" :for="'alias-' + pair.h">本机备注（可选）</label>
+            <input :id="'alias-' + pair.h" v-model="aliases[pair.h]" placeholder="例如 室友小王 🐺" spellcheck="false" maxlength="100">
+            <div class="row">
+              <button class="primary" :disabled="busy" @click="confirmPair(pair, true)">完整安全码一致</button>
+              <button class="quiet" :disabled="busy" @click="confirmPair(pair, false)">不一致，取消</button>
+              <button v-if="pair.state === 'CHECK_B'" class="quiet" :disabled="busy" @click="execute('resend', { hid: pair.h, response: true }, () => note('原应答已保存。'))">重存应答</button>
+            </div>
+          </template>
+          <template v-else>
+            <p v-if="pair.state === 'READY_A'">在下方选择待确认联系人后，回到聊天框加密首条消息。</p>
+            <p v-else-if="pair.state === 'WAIT_FIRST_B'">复制对方发来的完整 AT2. 密文，按住 <kbd>{{ hotkey('V') }}</kbd> 查看。成功读到原文后即可选择下方联系人回复。</p>
+            <p v-else>复制对方回复的完整 AT2. 密文，按住 <kbd>{{ hotkey('V') }}</kbd> 查看并完成配对。</p>
+            <button class="quiet" :disabled="busy" @click="confirmPair(pair, false)">取消配对</button>
+          </template>
+        </article>
+
+        <input class="search" type="search" v-model="search" aria-label="搜索联系人" placeholder="搜索备注、指纹或分组">
+        <p v-if="!filtered.length" class="empty">{{ rows.length ? '没有匹配的联系人。' : '新建配对或导入邀请后，在这里选择收件人。' }}</p>
+        <ul class="contact-list">
+          <li v-for="contact in filtered" :key="contact.sid">
+            <button class="contact" :disabled="busy || contact.waiting" @click="choose(contact)" :title="contact.waiting ? contact.hint : '本次加密给 ' + contact.label">
+              <span class="avatar">{{ Array.from(contact.alias || contact.label)[0] }}</span>
+              <span class="details"><strong>{{ contact.label }}</strong>
+                <small>{{ contact.active ? '指纹末尾 ' + contact.fingerprint : contact.hint }}{{ contact.pinned ? ' · 置顶' : '' }}</small>
+                <small v-if="contact.groups.length">{{ contact.groups.join(' · ') }}</small>
+              </span>
+              <span v-if="!contact.waiting" class="arrow" aria-hidden="true">›</span>
+            </button>
+            <button v-if="contact.active" class="more" :aria-label="'编辑 ' + contact.label" title="编辑联系人" @click="prepareEdit(contact)">···</button>
+          </li>
+        </ul>
+        <article v-if="edit" class="card">
+          <div class="card-title"><strong>编辑联系人</strong><span class="badge">{{ edit.fingerprint }}</span></div>
+          <p class="fingerprint">{{ edit.id }}</p>
+          <label class="field-label" for="contact-alias">本机备注</label><input id="contact-alias" v-model="aliasEdit" spellcheck="false">
+          <label class="field-label" for="contact-groups">本地分组（用逗号分隔）</label><input id="contact-groups" v-model="groupsEdit" spellcheck="false">
+          <label class="check"><input v-model="pinnedEdit" type="checkbox">置顶</label>
+          <div class="row"><button class="primary" :disabled="busy" @click="saveEdit">保存</button><button class="quiet" @click="edit = null">取消</button><button class="danger" :disabled="busy" @click="revokeContact(edit)">撤销会话</button></div>
+        </article>
+      </section>
+
+      <footer v-if="status" class="status" :class="{ failed: error }" role="status">{{ status }}</footer>
+    </main>
+    <footer v-if="state.unlocked && !state.no_hotkeys" class="hint">
+      <template v-if="waitingOnly">
+        <strong>等待查看对方的第一条密文</strong>
+        <span>框选密文按住 <kbd>{{ hotkey('D') }}</kbd>，或复制后按住 <kbd>{{ hotkey('V') }}</kbd></span>
+      </template>
+      <template v-else>
+      <strong>点击联系人后自动收起</strong>
+      <span>在聊天框选中文字，按 <kbd>{{ hotkey('E') }}</kbd> 加密并复制</span>
+      <small>本次有效 · 粘贴覆盖原文后再发送</small>
+      </template>
+    </footer>
+
+    <dialog ref="modal" @cancel.prevent="resolveConfirm(false)">
+      <h2>确认操作</h2><p>{{ confirmText }}</p>
+      <div class="row"><button class="quiet" autofocus @click="resolveConfirm(false)">取消</button><button class="primary" @click="resolveConfirm(true)">确认</button></div>
+    </dialog>
+  </div>
+</template>

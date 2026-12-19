@@ -1,0 +1,18 @@
+[package]
+name = "at-store"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+windows = ["dep:at-platform", "dep:at-protocol", "dep:aigis-native"]
+
+[dependencies]
+at-platform = { path = "../at-platform", features = ["dpapi"], optional = true }
+at-protocol = { path = "../at-protocol", features = ["persistence"], optional = true }
+aigis-native = { path = "../aigis-native", features = ["storage"], optional = true }
+
+[[bin]]
+name = "at-profile"
+path = "src/bin/at-profile.rs"
+required-features = ["windows"]

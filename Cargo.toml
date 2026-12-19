@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = ["crates/aigis-native", "crates/at-protocol", "crates/at-store", "crates/at-platform"]
+exclude = ["crates/at-desktop"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false

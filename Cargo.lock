@@ -1,0 +1,25 @@
+version = 3
+
+[[package]]
+name = "aigis-native"
+version = "0.1.0"
+
+[[package]]
+name = "at-platform"
+version = "0.1.0"
+
+[[package]]
+name = "at-protocol"
+version = "0.1.0"
+dependencies = [
+ "aigis-native",
+]
+
+[[package]]
+name = "at-store"
+version = "0.1.0"
+dependencies = [
+ "aigis-native",
+ "at-platform",
+ "at-protocol",
+]

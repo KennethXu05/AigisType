@@ -1,0 +1,559 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod engine;
+mod metrics;
+mod outbound;
+mod popup;
+mod view;
+mod win;
+
+use engine::{Actor, CreatedInvite, Preview, Result, Snapshot};
+use std::{path::PathBuf, sync::Arc};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, EventTarget, Manager, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
+};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+fn from_main(window: &WebviewWindow) -> Result<()> {
+    if window.label() == "main" {
+        Ok(())
+    } else {
+        Err("此窗口无权执行该操作。".into())
+    }
+}
+
+fn show_main(app: &AppHandle, from_key: bool) {
+    if let Some(main) = app.get_webview_window("main") {
+        if let Some(actor) = app.try_state::<Actor>() {
+            let owner = main.hwnd().ok().map(|h| h.0 as isize);
+            let origin = win::focus()
+                .map(|f| f.window)
+                .filter(|w| from_key && Some(*w) != owner);
+            actor.outbound.reset(origin);
+        }
+        let _ = main.show();
+        let _ = main.unminimize();
+        let _ = main.set_focus();
+        let _ = app.emit_to(EventTarget::webview_window("main"), "aigis-open", ());
+    }
+}
+
+#[tauri::command]
+async fn snapshot(window: WebviewWindow, actor: State<'_, Actor>) -> Result<Snapshot> {
+    from_main(&window)?;
+    actor.request(|engine| engine.snapshot()).await
+}
+
+#[tauri::command]
+async fn unlock(window: WebviewWindow, actor: State<'_, Actor>, create: bool) -> Result<()> {
+    from_main(&window)?;
+    let epoch = actor
+        .gate
+        .lock_epoch
+        .load(std::sync::atomic::Ordering::Acquire);
+    actor
+        .request(move |engine| engine.unlock(create, epoch))
+        .await
+}
+
+#[tauri::command]
+fn lock(window: WebviewWindow, app: AppHandle, actor: State<'_, Actor>) -> Result<()> {
+    from_main(&window)?;
+    actor.force_lock(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn activity(window: WebviewWindow, actor: State<'_, Actor>) -> Result<()> {
+    from_main(&window)?;
+    actor.enqueue(|engine| {
+        let _ = engine.touch();
+    });
+    Ok(())
+}
+
+async fn pick(window: WebviewWindow, save_name: Option<&str>) -> Result<Option<PathBuf>> {
+    let save_name = save_name.map(str::to_owned);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .add_filter("AigisType 密文", &["aigis"]);
+        if let Some(directory) = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
+        {
+            dialog = dialog.set_directory(directory);
+        }
+        let selected = match save_name {
+            Some(name) => dialog.set_file_name(&name).blocking_save_file(),
+            None => dialog.blocking_pick_file(),
+        };
+        selected
+            .map(|file| file.into_path().map_err(|_| "仅支持本地文件。".to_owned()))
+            .transpose()
+    })
+    .await
+    .map_err(|_| "文件对话框不可用。".to_owned())?
+}
+
+#[tauri::command]
+async fn new_invite(
+    window: WebviewWindow,
+    actor: State<'_, Actor>,
+    replace: Option<String>,
+) -> Result<Option<CreatedInvite>> {
+    from_main(&window)?;
+    let Some(file) = pick(window, Some("AT2-邀请.aigis")).await? else {
+        return Ok(None);
+    };
+    actor
+        .request(move |engine| engine.new_invite(file, replace))
+        .await
+        .map(Some)
+}
+
+#[tauri::command]
+async fn resend(
+    window: WebviewWindow,
+    actor: State<'_, Actor>,
+    hid: String,
+    response: bool,
+) -> Result<bool> {
+    from_main(&window)?;
+    let Some(file) = pick(
+        window,
+        Some(if response {
+            "AT2-应答.aigis"
+        } else {
+            "AT2-邀请.aigis"
+        }),
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+    let h = engine::id(&hid)?;
+    actor
+        .request(move |engine| engine.resend(h, response, file))
+        .await?;
+    Ok(true)
+}
+
+#[tauri::command]
+async fn import_file(window: WebviewWindow, actor: State<'_, Actor>) -> Result<Option<Preview>> {
+    from_main(&window)?;
+    let Some(file) = pick(window, None).await? else {
+        return Ok(None);
+    };
+    actor
+        .request(move |engine| engine.stage_file(file))
+        .await
+        .map(Some)
+}
+
+#[tauri::command]
+async fn accept_import(
+    window: WebviewWindow,
+    actor: State<'_, Actor>,
+    invitation: bool,
+    replace: Option<String>,
+) -> Result<bool> {
+    from_main(&window)?;
+    let file = if invitation {
+        let Some(path) = pick(window, Some("AT2-应答.aigis")).await? else {
+            return Ok(false);
+        };
+        Some(path)
+    } else {
+        None
+    };
+    actor
+        .request(move |engine| engine.import_control(file, replace))
+        .await?;
+    Ok(true)
+}
+
+#[tauri::command]
+async fn confirm(
+    window: WebviewWindow,
+    actor: State<'_, Actor>,
+    hid: String,
+    same: bool,
+    alias: String,
+) -> Result<()> {
+    from_main(&window)?;
+    let h = engine::id(&hid)?;
+    actor
+        .request(move |engine| engine.confirm(h, same, alias))
+        .await
+}
+
+#[tauri::command]
+async fn rename(
+    window: WebviewWindow,
+    actor: State<'_, Actor>,
+    identity: String,
+    alias: String,
+    pinned: bool,
+    groups: Vec<String>,
+) -> Result<()> {
+    from_main(&window)?;
+    let identity = engine::id(&identity)?;
+    actor
+        .request(move |engine| engine.rename(identity, alias, pinned, groups))
+        .await
+}
+
+#[tauri::command]
+async fn revoke(
+    window: WebviewWindow,
+    actor: State<'_, Actor>,
+    identity: String,
+    sid: String,
+) -> Result<()> {
+    from_main(&window)?;
+    let identity = engine::id(&identity)?;
+    let sid = engine::id(&sid)?;
+    actor
+        .request(move |engine| engine.revoke(identity, sid))
+        .await
+}
+
+#[tauri::command]
+async fn select_recipient(
+    window: WebviewWindow,
+    actor: State<'_, Actor>,
+    sid: String,
+    revision: u64,
+) -> Result<()> {
+    from_main(&window)?;
+    let target = at_store::Target {
+        sid: engine::id(&sid)?,
+        revision,
+    };
+    actor.request(move |engine| engine.arm(target)).await?;
+    if window.hide().is_err() {
+        actor.outbound.reset(None);
+        return Err("无法收起联系人窗口，请重试。".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn hide_contacts(window: WebviewWindow, actor: State<'_, Actor>) -> Result<()> {
+    from_main(&window)?;
+    actor.outbound.reset(None);
+    window.hide().map_err(|_| "无法收起窗口。".to_owned())
+}
+
+#[tauri::command]
+fn begin_file_view(
+    window: WebviewWindow,
+    app: AppHandle,
+    actor: State<'_, Actor>,
+    keyboard: bool,
+) -> Result<Option<u32>> {
+    from_main(&window)?;
+    let owner = window
+        .hwnd()
+        .map_err(|_| "文件查看窗不可用。".to_owned())?
+        .0 as isize;
+    Ok(view::begin(
+        &app,
+        &actor,
+        view::Source::File { keyboard },
+        Some(owner),
+    ))
+}
+
+#[tauri::command]
+fn end_file_view(
+    window: WebviewWindow,
+    app: AppHandle,
+    actor: State<'_, Actor>,
+    id: u32,
+) -> Result<()> {
+    from_main(&window)?;
+    view::end(&app, &actor.gate, id);
+    Ok(())
+}
+
+#[tauri::command]
+fn window_ready(window: WebviewWindow) -> Result<()> {
+    from_main(&window)?;
+    metrics::ready();
+    Ok(())
+}
+
+fn shortcut_handler(
+    app: &AppHandle,
+    key: &Shortcut,
+    event: tauri_plugin_global_shortcut::ShortcutEvent,
+) {
+    let Some(actor) = app.try_state::<Actor>() else {
+        return;
+    };
+    let shift = key.mods.contains(Modifiers::SHIFT);
+    let source = match key.key {
+        Code::KeyD => Some(view::Source::Selection { shift }),
+        Code::KeyV => Some(view::Source::Clipboard { shift }),
+        _ => None,
+    };
+    if event.state() == ShortcutState::Released {
+        if let Some(source) = source {
+            view::release(app, &actor.gate, source);
+        }
+        return;
+    }
+    if let Some(source) = source {
+        #[cfg(feature = "local-diagnostics")]
+        if matches!(source, view::Source::Selection { .. }) {
+            metrics::record("selection_hotkey", std::time::Duration::ZERO);
+        }
+        if actor
+            .gate
+            .unlocked
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            view::begin(app, &actor, source, None);
+        } else {
+            show_main(app, true);
+        }
+    } else if key.key == Code::KeyE {
+        if actor
+            .gate
+            .unlocked
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            outbound::start(app, &actor);
+        } else {
+            show_main(app, true);
+        }
+    } else if key.key == Code::KeyK {
+        show_main(app, true);
+    }
+}
+
+fn tray(app: &AppHandle) -> tauri::Result<()> {
+    let contacts = MenuItem::with_id(app, "contacts", "联系人与导入", true, None::<&str>)?;
+    let lock = MenuItem::with_id(app, "lock", "立即锁定", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "锁定并退出", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&contacts, &lock, &quit])?;
+    let mut builder = TrayIconBuilder::with_id("aigis-tray")
+        .menu(&menu)
+        .tooltip("AigisType")
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            if matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                }
+            ) {
+                show_main(tray.app_handle(), false);
+            }
+        })
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "contacts" => show_main(app, false),
+            "lock" => {
+                if let Some(actor) = app.try_state::<Actor>() {
+                    actor.force_lock(app);
+                }
+            }
+            "quit" => {
+                if let Some(actor) = app.try_state::<Actor>() {
+                    actor.force_lock(app);
+                }
+                app.exit(0);
+            }
+            _ => {}
+        });
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon);
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+fn local(url: &tauri::Url) -> bool {
+    (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+        || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"))
+}
+
+fn main() {
+    let started = std::time::Instant::now();
+    let mut profile = String::from("default");
+    let mut shift = cfg!(feature = "local-diagnostics");
+    let mut no_hotkeys = false;
+    for arg in std::env::args().skip(1) {
+        if let Some(name) = arg.strip_prefix("--profile=") {
+            if !name.is_empty()
+                && name.len() <= 32
+                && name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+            {
+                profile = name.to_owned();
+            } else {
+                return;
+            }
+        } else if arg == "--shift-hotkeys" {
+            shift = true;
+        } else if arg == "--no-hotkeys" {
+            no_hotkeys = true;
+        } else {
+            return;
+        }
+    }
+    let root = std::env::current_exe()
+        .expect("executable path")
+        .with_file_name("data")
+        .join(&profile);
+    metrics::start(&root, started);
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(shortcut_handler)
+                .build(),
+        )
+        .invoke_handler(tauri::generate_handler![
+            snapshot,
+            unlock,
+            lock,
+            activity,
+            new_invite,
+            resend,
+            import_file,
+            accept_import,
+            confirm,
+            rename,
+            revoke,
+            select_recipient,
+            hide_contacts,
+            begin_file_view,
+            end_file_view,
+            window_ready,
+        ])
+        .setup(move |app| {
+            std::fs::create_dir_all(&root)?;
+            let label = if profile == "default" {
+                "AigisType".to_owned()
+            } else {
+                format!("AigisType · {profile}")
+            };
+            let webview_data = root.join("webview");
+            let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title(label)
+                .inner_size(512.0, 650.0)
+                .min_inner_size(410.0, 440.0)
+                .center()
+                .visible(true)
+                .devtools(false)
+                .data_directory(webview_data)
+                .on_navigation(local)
+                .build()?;
+            popup::initialize()?;
+            let mut conflicts = Vec::new();
+            if !no_hotkeys {
+                let mods = Modifiers::CONTROL
+                    | Modifiers::ALT
+                    | if shift {
+                        Modifiers::SHIFT
+                    } else {
+                        Modifiers::empty()
+                    };
+                for (key, name) in [
+                    (Code::KeyE, "E"),
+                    (Code::KeyD, "D"),
+                    (Code::KeyV, "V"),
+                    (Code::KeyK, "K"),
+                ] {
+                    if app
+                        .global_shortcut()
+                        .register(Shortcut::new(Some(mods), key))
+                        .is_err()
+                    {
+                        conflicts.push(name.to_owned());
+                    }
+                }
+            }
+            let actor = Actor::spawn(
+                root.clone(),
+                app.handle().clone(),
+                shift,
+                conflicts,
+                no_hotkeys,
+            )
+            .map_err(std::io::Error::other)?;
+            let lock_app = app.handle().clone();
+            let lock_actor = actor.clone();
+            if !win::watch_session(
+                main.hwnd()?.0 as isize,
+                Arc::new(move || lock_actor.force_lock(&lock_app)),
+            ) {
+                // No unattended unlocked profile when Windows cannot deliver session lock notifications.
+                return Err(
+                    std::io::Error::other("Windows session notifications unavailable").into(),
+                );
+            }
+            app.manage(actor);
+            tray(app.handle())?;
+            let handle = app.handle().clone();
+            main.on_window_event(move |event| match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _ = handle.emit_to(
+                        EventTarget::webview_window("main"),
+                        "aigis-close-request",
+                        (),
+                    );
+                }
+                WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. })
+                    if paths.len() == 1 =>
+                {
+                    if let Some(actor) = handle.try_state::<Actor>() {
+                        let path = paths[0].clone();
+                        let app = handle.clone();
+                        actor.enqueue(move |engine| match engine.stage_file(path) {
+                            Ok(preview) => {
+                                let _ = app.emit_to(
+                                    EventTarget::webview_window("main"),
+                                    "aigis-import",
+                                    preview,
+                                );
+                            }
+                            Err(error) => {
+                                let _ = app.emit_to(
+                                    EventTarget::webview_window("main"),
+                                    "aigis-error",
+                                    error,
+                                );
+                            }
+                        });
+                    }
+                }
+                _ => {}
+            });
+            Ok(())
+        })
+        .build(tauri::generate_context!());
+    match app {
+        Ok(app) => app.run(|handle, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                if let Some(actor) = handle.try_state::<Actor>() {
+                    actor.force_lock(handle);
+                }
+            }
+        }),
+        Err(error) => win::startup_error(&error.to_string()),
+    }
+}

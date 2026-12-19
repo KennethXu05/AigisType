@@ -1,0 +1,17 @@
+[package]
+name = "at-protocol"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+native = ["aigis-native/native"]
+persistence = ["native", "aigis-native/storage"]
+
+[dependencies]
+aigis-native = { path = "../aigis-native" }
+
+[[bin]]
+name = "at-peer"
+path = "src/bin/at-peer.rs"
+required-features = ["native"]

@@ -6,9 +6,11 @@ Windows 11 x64 · 一对一消息加密 · **v0.3.5.1-beta**
 
 [下载 Windows 便携版](https://github.com/KennethXu05/AigisType/releases/download/v0.3.5.1-beta/AigisType-v0.3-P35-1-preview-Windows-x64-portable.zip) · [版本说明](https://github.com/KennethXu05/AigisType/releases/tag/v0.3.5.1-beta) · [SHA256.txt](https://github.com/KennethXu05/AigisType/releases/download/v0.3.5.1-beta/SHA256.txt)
 
+[浏览源码](crates/) · [下载主分支源码](https://github.com/KennethXu05/AigisType/archive/refs/heads/main.zip) · [构建与测试](docs/BUILD-Windows.md) · [MIT 许可证](LICENSE)
+
 ## 1. 下载与运行
 
-1. 双方各自下载上面的便携版。在发布页手动下载时，选 **Assets** 下以 `Windows-x64-portable.zip` 结尾的文件。GitHub 的 `Source code` 压缩包只含说明和配图。
+1. 双方各自下载上面的便携版。在发布页手动下载时，选 **Assets** 下以 `Windows-x64-portable.zip` 结尾的文件。该测试版发布早于源码公开，旧标签的 `Source code` 压缩包仅包含当时的仓库文档。最新源码请从主分支下载。
 2. 将 ZIP 完整解压到可写目录，保留 `AigisType.exe`、`libsodium.dll` 和 `WebView2Loader.dll`。如有旧版运行，先从托盘退出旧版。
 3. 运行 `AigisType.exe`。首次点「创建资料库」，已有资料库点「解锁」。双方都看到「联系人」页面后开始配对。
 
