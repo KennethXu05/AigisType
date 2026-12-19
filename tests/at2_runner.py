@@ -71,7 +71,7 @@ def start(folder, executable):
 def ready(folder, phase):
     if phase == "done":
         assert wait(folder, phase, 60) == b"ok"
-        print("PASS both roles, tamper rejection, lock and restart")
+        print("PASS both roles, tamper rejection, lock, restart and fresh sends")
     else:
         data = wait(folder, phase + ".bin", 60)
         validate(phase, data)

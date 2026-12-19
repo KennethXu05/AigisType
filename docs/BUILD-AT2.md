@@ -38,10 +38,31 @@ python -B tests/at2_runner.py local build/p2/profile/at-profile.exe build/p4/car
 
 [工作流](../.github/workflows/at2.yml)为 [Windows x64、macOS ARM64](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) 各安排一个并发任务。macOS 使用[镜像内的 Xcode](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md) 和一次性 Keychain。普通任务仅需只读代码和 Actions 权限，无发布凭据。构建产物及摘要保留 7 天，测试报文保留 1 天。公开仓库的测试工件应按公开信息处理。
 
-每台机器维持邀请方 A 和应答方 B 两个独立进程，在两条不同会话中分别承担这两种角色。两边先交换 INIT，再交换 RESP，再核对 h、SID、全部八组安全码。每条会话中 A 发首条、B 查看后回复、A 查看后激活。两种邀请方向并行执行。短文本用 AT2 编码，文件在测试信封中使用 Base64，进入程序前还原二进制。每端独立生成测试正文并在本机核对解密摘要。身份库、私钥、共享秘密、草稿和明文日志不进入工件。
+每台机器维持邀请方 A 和应答方 B 两个独立进程，在两条不同会话中分别承担这两种角色。两边先交换 INIT，再交换 RESP，再核对 h、SID、全部八组安全码。每条会话中 A 发首条、B 查看后回复、A 查看后激活。两种邀请方向并行执行。双方重启解锁后，再通过第六步 `resumed` 各发一条新密文，核对会话、方向和新 nonce，验证串线拒绝及新旧正文交替查看。测试对发送端检查 nonce 更新，接收端仍可重复查看合法旧包。短文本用 AT2 编码，文件在测试信封中使用 Base64，进入程序前还原二进制。每端独立生成测试正文并在本机核对解密摘要。身份库、私钥、共享秘密、草稿和明文日志不进入工件。
 
 [单步交换](../.github/actions/at2-phase/action.yml)只上传当前步骤的单个文件。[下载](https://cli.github.com/manual/gh_run_download)限定当前仓库、运行编号、尝试次数、对端及阶段。整个流程必须两端同时运行，失败后应重跑全部任务。仅看到构建包或单端通过不足以判定 XP-01。CI 核对是合成测试断言，实际配对仍需双方经独立可信渠道核对安全码。
 
 ## Windows 上检查 Darwin 代码
 
+### Rust 元数据检查
+
 可从 Rust 官方分发目录取 [Apple Silicon](https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-apple-darwin.tar.xz) 和 [Intel](https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-apple-darwin.tar.xz) 两个标准库归档，按原文件名放在 `third_party/`。运行 `python -B scripts/check_darwin.py`，脚本使用原项目 Rust 工具链，核验摘要并针对两个目标运行 `rustc --emit=metadata -Dwarnings`。它检查四个库、单元测试和两个 CLI 的 Rust 代码，不能验证 Apple SDK、C 库链接、Keychain 权限或真实双端执行。
+
+### 生成 Mach-O 目标文件和静态库
+
+在上述两个标准库及项目 Rust 工具链就绪后，将下列原始归档放入 `third_party/`。本步骤完全离线，输入摘要固定在 [darwin_native.py](../scripts/darwin_native.py)、[check_darwin.py](../scripts/check_darwin.py) 和 [p0.py](../scripts/p0.py) 中。
+
+- [Zig 0.13.0 Windows x64](https://ziglang.org/download/0.13.0/zig-windows-x86_64-0.13.0.zip) 和 [Rust 1.100.1 对应 LLVM 工具](https://static.rust-lang.org/dist/llvm-tools-1.100.1-x86_64-pc-windows-gnu.tar.xz)。
+- [PQMagic 固定提交](https://codeload.github.com/pqcrypto-cn/PQMagic/tar.gz/6e92df46f7fcc4332e5be53f44a0ef53e49c493b) 存为 `pqmagic-6e92df46f7fc.tgz`，另备 [libsodium 源码](https://download.libsodium.org/libsodium/releases/libsodium-1.0.20.tar.gz)。
+- Windows x64 的 CMake 和 Ninja wheel，可用以下第一条命令准备。已有全部归档时直接执行第二条。
+
+```powershell
+python -m pip download --only-binary=:all: --require-hashes -r scripts/p4-tools.txt --dest third_party
+python -u -B scripts/check_darwin.py --native
+```
+
+构建时在系统临时目录解压原生工具和源码，结束后清理。PQMagic 使用上游 CMake 静态库目标，切换为 Zig 的 LLVM 归档工具，去掉 ELF 栈标记及宿主 CPU 的 native 调优参数。libsodium 使用上游 build.zig，禁用共享库及其测试可执行文件。协议参数和密码实现不变。
+
+产物在 `build/p4/darwin/{aarch64,x86_64}/` 下。每个目录有四个 Rust 库及相应测试的目标文件、两个命令行程序的目标文件、两个原生静态库、合并静态库 `libat_store.a` 和检查清单 `checked.json`。LLVM 逐一核对对象架构，比较 Rust 导入的原生函数和两份原生库、合并库中的定义，并检查系统依赖。应以命令退出码及本次两端 PASS 输出判定结果。静态库可能含本机路径，仅供本地编译验证。
+
+这条路径无需 Apple SDK，也不生成可启动的 Mac 程序。它不能验收系统框架链接、Keychain 权限、macOS 上的算法向量或 Windows 与 macOS 实际收发。正式 macOS 构建仍使用 Xcode 和上游 configure 流程。

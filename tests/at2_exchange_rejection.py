@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import unittest
 
-from at2_exchange import host, validate, MAX_ENVELOPE
+from at2_exchange import host, validate, MAX_ENVELOPE, PHASES
 
 
 class Rejection(unittest.TestCase):
@@ -31,6 +31,22 @@ class Rejection(unittest.TestCase):
             checks[1] = checks[1][:-1] + ("1" if checks[1][-1] == "0" else "0")
             with self.assertRaisesRegex(AssertionError, "safety code"):
                 left.send(json.dumps(checks).encode("ascii"))
+
+    def test_resume_requires_new_output_from_each_role(self):
+        # Old messages remain viewable. Reusing one cannot count as a fresh send
+        # in the interop report.
+        with closing(host(EXE)) as left, closing(host(EXE)) as right:
+            outgoing, incoming = next(left), next(right)
+            for phase in PHASES[:-1]:
+                if phase == "reply":
+                    previous = validate(phase, incoming)[0]
+                outgoing, incoming = left.send(incoming), right.send(outgoing)
+            resumed = validate("resumed", incoming)
+            with self.assertRaises(AssertionError):
+                validate("resumed", json.dumps(resumed[::-1]).encode("ascii"))
+            resumed[1] = previous
+            with self.assertRaisesRegex(AssertionError, "fresh nonce"):
+                left.send(json.dumps(resumed).encode("ascii"))
 
 
 if __name__ == "__main__":

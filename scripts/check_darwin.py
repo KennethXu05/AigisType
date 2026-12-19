@@ -1,4 +1,5 @@
-"""Type-check both Darwin targets on Windows. No C link, SDK or macOS execution."""
+"""Check Darwin metadata or compile AT2 objects and static archives on Windows."""
+import argparse
 import subprocess
 import tarfile
 
@@ -11,7 +12,7 @@ STD = {
 }
 
 
-def check(target, env):
+def check(target, env, native=None):
     package = f"rust-std-{VERSION}-{target}"
     archive = ROOT / "third_party" / f"{package}.tar.xz"
     require(sha(archive) == STD[target], "rust-std SHA-256 mismatch")
@@ -26,16 +27,27 @@ def check(target, env):
         name = (binary or crate).replace("-", "_")
         src = folder / "src" / (f"bin/{binary}.rs" if binary else "lib.rs")
         args = [TOOLS / "bin/rustc.exe", "--edition=2021", "-Dwarnings", "--target", target,
-                "--sysroot", sysroot, "--emit=metadata", "--crate-name", name, src,
-                "-L", f"dependency={out}"]
-        if test:
-            args.extend(["--test", "-o", out / (name + "-tests.rmeta")])
+                "--sysroot", sysroot, "--crate-name", name, src,
+                "-L", f"dependency={native or out}"]
+        suffix = "rlib" if native else "rmeta"
+        if native:
+            args.extend(["-C", "codegen-units=1", "-C", "opt-level=2",
+                         "-L", f"native={native}"])
+            if test or binary:
+                args.extend(["--emit=obj", "-o", native / (name + ("-tests.o" if test else ".o"))])
+                if test:
+                    args.append("--test")
+            else:
+                kind = "rlib,staticlib" if crate == "at-store" else "rlib"
+                args.extend(["--emit=obj,link", "--crate-type", kind, "--out-dir", native])
+        elif test:
+            args.extend(["--emit=metadata", "--test", "-o", out / (name + "-tests.rmeta")])
         else:
-            args.extend(["--out-dir", out, "--crate-type", "bin" if binary else "lib"])
+            args.extend(["--emit=metadata", "--out-dir", out, "--crate-type", "bin" if binary else "lib"])
         for feature in features:
             args.extend(["--cfg", f'feature="{feature}"'])
         for dep in deps:
-            args.extend(["--extern", f"{dep}={out / ('lib' + dep + '.rmeta')}"])
+            args.extend(["--extern", f"{dep}={(native or out) / ('lib' + dep + '.' + suffix)}"])
         subprocess.run(args, check=True, env=dict(env, CARGO_MANIFEST_DIR=str(folder)))
 
     for crate, features, deps in [
@@ -48,10 +60,21 @@ def check(target, env):
         compile(crate, features, deps, test=True)
     compile("at-protocol", ["native"], ["at_protocol", "aigis_native"], "at-peer")
     compile("at-store", ["profiles"], ["at_store", "at_protocol", "aigis_native"], "at-profile")
-    print("PASS rustc metadata only:", target, "libraries, unit tests, at-peer, at-profile")
+    print("PASS rustc", "Mach-O objects" if native else "metadata only", target,
+          "libraries, unit tests, at-peer, at-profile")
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native", action="store_true", help="build both C libraries and Rust objects")
+    args = parser.parse_args()
     environment = prepare()
+    if args.native:
+        import darwin_native
+        darwin_native.llvm_tools()
+        darwin_native.build()
     for triple in STD:
-        check(triple, environment)
+        folder = darwin_native.OUT / triple.split("-")[0] if args.native else None
+        check(triple, environment, folder)
+        if args.native:
+            darwin_native.inspect(folder)

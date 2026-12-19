@@ -84,6 +84,9 @@ jobs:
       - uses: ./.github/actions/at2-phase
         with:
           phase: reply
+      - uses: ./.github/actions/at2-phase
+        with:
+          phase: resumed
       - name: Delete disposable Keychain
         if: always() && runner.os == 'macOS'
         shell: bash

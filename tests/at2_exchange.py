@@ -1,4 +1,4 @@
-"""Two independent roles per host. Only the five validated envelopes leave a host."""
+"""Two independent roles per host. Only the six validated envelopes leave a host."""
 import base64
 from contextlib import ExitStack
 import json
@@ -9,7 +9,7 @@ import tempfile
 
 from at2_two_processes import Peer, ROOT, damaged, digest
 
-PHASES = ("invite", "response", "checks", "first", "reply")
+PHASES = ("invite", "response", "checks", "first", "reply", "resumed")
 MAX_ENVELOPE = 60000
 SHORT = (" 明天下午三点\r\n公园见 👋\n ", " 好，到时见！\n收到 🐺\r\n")
 BODIES = [b"x", b"y" * 1060, b"z" * 1061, b"w" * 32768]
@@ -17,6 +17,13 @@ BODIES = [b"x", b"y" * 1060, b"z" * 1061, b"w" * 32768]
 
 def bodies(direction):
     return [SHORT[direction].encode(), *BODIES]
+
+
+def text_packet(carrier):
+    assert re.fullmatch(r"AT2\.[A-Za-z0-9_-]{1,1496}", carrier)
+    raw = base64.urlsafe_b64decode(carrier[4:] + "===")
+    assert base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii") == carrier[4:]
+    return raw
 
 
 def validate(phase, envelope):
@@ -33,13 +40,16 @@ def validate(phase, envelope):
         for check in data:
             assert re.fullmatch(r"[0-9a-f]{32} [0-9a-f]{32}( [0-9A-F]{4}){8}", check)
         return data
-    assert phase in ("first", "reply")
-    direction = int(phase == "reply")
-    for carrier, body in zip(data, bodies(direction), strict=True):
+    if phase == "resumed":
+        # The two local profiles resume distinct sessions with opposite roles.
+        expected = [(i, text.encode()) for i, text in enumerate(SHORT)]
+    else:
+        assert phase in ("first", "reply")
+        direction = int(phase == "reply")
+        expected = [(direction, body) for body in bodies(direction)]
+    for carrier, (direction, body) in zip(data, expected, strict=True):
         if len(body) <= 1060:
-            assert re.fullmatch(r"AT2\.[A-Za-z0-9_-]{1,1496}", carrier)
-            raw = base64.urlsafe_b64decode(carrier[4:] + "===")
-            assert base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii") == carrier[4:]
+            raw = text_packet(carrier)
             assert len(body) != 1060 or len(carrier) == 1500
         else:
             raw = base64.b64decode(carrier, validate=True)
@@ -74,7 +84,7 @@ def receive(peer, sid, identity, direction, carriers):
     waiting, active = ("WAIT_REPLY_A", "ACTIVE_A") if direction else ("WAIT_FIRST_B", "ACTIVE_B")
     before = peer.command(f"status {sid}")
     assert before == waiting + " 0"
-    first = base64.urlsafe_b64decode(carriers[0][4:] + "===")
+    first = text_packet(carriers[0])
     peer.file("bad.aigis", damaged(first, -1))
     peer.command("view bad.aigis", "error Protocol(Verification)")
     peer.command(f"status {sid}", before)
@@ -91,7 +101,7 @@ def receive(peer, sid, identity, direction, carriers):
     peer.command("view bad-file.aigis", "error Protocol(Verification)")
 
 
-def restart(executable, peer, sid, own, remote, direction, text):
+def restart(stack, executable, peer, sid, own, remote, direction, text):
     status = peer.command(f"status {sid}")
     identity = peer.command("id")
     expected = f"view peer {remote} {digest(bodies(direction)[0])} "
@@ -100,16 +110,42 @@ def restart(executable, peer, sid, own, remote, direction, text):
     peer.command("unlock", "unlocked")
     assert peer.command("view-text " + text).startswith(expected)
     peer.stop()
-    with Peer(executable, peer.directory) as fresh:
-        fresh.command("id", "error Locked")
-        fresh.command("unlock", "unlocked")
-        fresh.command("id", identity)
-        fresh.command(f"status {sid}", status)
-        assert fresh.command("view-text " + text).startswith(expected)
-        assert fresh.command("view in-32768.aigis").startswith(f"view peer {remote} {digest(BODIES[-1])} ")
-        assert fresh.command("view-text " + own).startswith(f"view own {identity.split()[1]} ")
-        fresh.command("view bad.aigis", "error Protocol(Verification)")
-        fresh.stop()
+    fresh = stack.enter_context(Peer(executable, peer.directory))
+    fresh.command("id", "error Locked")
+    fresh.command("unlock", "unlocked")
+    fresh.command("id", identity)
+    fresh.command(f"status {sid}", status)
+    assert fresh.command("view-text " + text).startswith(expected)
+    assert fresh.command("view in-32768.aigis").startswith(f"view peer {remote} {digest(BODIES[-1])} ")
+    body = SHORT[1 - direction].encode()
+    own_view = f"view own {identity.split()[1]} {digest(body)} "
+    assert fresh.command("view-text " + own).startswith(own_view)
+    fresh.command("view bad.aigis", "error Protocol(Verification)")
+    # Re-encrypt the same bytes to exercise the persisted sender key and fresh nonce.
+    fresh.file("again.txt", body)
+    again = fresh.command(f"send {sid} again.txt -")
+    before, after = text_packet(own), text_packet(again)
+    assert before[:22] == after[:22]
+    assert before[22:46] != after[22:46], "expected fresh nonce"
+    assert fresh.command("view-text " + again).startswith(own_view)
+    return fresh, again
+
+
+def receive_resumed(peer, sid, remote, previous, received, direction, unrelated):
+    before, after = text_packet(previous), text_packet(received)
+    assert before[:22] == after[:22]
+    assert before[22:46] != after[22:46], "expected fresh nonce"
+    assert after[5:21].hex() == sid and after[21] == direction
+    status = peer.command(f"status {sid}")
+    peer.command("view-text " + unrelated, "error Protocol(Unknown)")
+    peer.file("bad-restart.aigis", damaged(after, -1))
+    peer.command("view bad-restart.aigis", "error Protocol(Verification)")
+    peer.command(f"status {sid}", status)
+    expected = f"view peer {remote} {digest(SHORT[direction].encode())} "
+    for text in (received, previous, received):
+        assert peer.command("view-text " + text).startswith(expected)
+    peer.command(f"status {sid}", status)
+    peer.stop()
 
 
 def host(executable):
@@ -148,8 +184,11 @@ def host(executable):
         reply = send(b, bv[2], 1)
         returned = validate("reply", (yield encode("reply", reply)))
         receive(a, av[2], av[3], 1, returned)
-        restart(executable, a, av[2], first[0], av[3], 1, returned[0])
-        restart(executable, b, bv[2], reply[0], bv[3], 0, incoming[0])
+        a, sent_a = restart(stack, executable, a, av[2], first[0], av[3], 1, returned[0])
+        b, sent_b = restart(stack, executable, b, bv[2], reply[0], bv[3], 0, incoming[0])
+        new_a, new_b = validate("resumed", (yield encode("resumed", [sent_a, sent_b])))
+        receive_resumed(a, av[2], av[3], returned[0], new_b, 1, new_a)
+        receive_resumed(b, bv[2], bv[3], incoming[0], new_a, 0, new_b)
 
 
 def local(left, right):
@@ -165,10 +204,10 @@ def local(left, right):
                 try:
                     outgoing.append(runner.send(packet))
                 except StopIteration:
-                    assert phase == "reply"
+                    assert phase == PHASES[-1]
             print("PASS local exchange", phase)
         assert not outgoing
-    print("PASS local role reversal, four isolated profiles, lock, restart and tamper rejection")
+    print("PASS local role reversal, four isolated profiles, lock, restart, fresh sends and tamper rejection")
 
 
 if __name__ == "__main__":
