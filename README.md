@@ -32,7 +32,7 @@ Get-FileHash .\AigisType-v0.3-P35-1-preview-Windows-x64-portable.zip -Algorithm 
 
 ### 01–04　交换文件，核对身份
 
-![步骤 01 至 04。Alice 发邀请文件，Bob 发回应答文件，Alice 处理应答，两人独立核对八组安全码。](images/step-1.png)
+![步骤 01 至 04。Alice 发邀请文件，Bob 发回应答文件，Alice 处理应答，两人独立核对八组安全码。](images/handshake.png)
 
 | 步骤 | 操作人 | 具体操作 | 继续条件 |
 | --- | --- | --- | --- |
@@ -45,7 +45,7 @@ Get-FileHash .\AigisType-v0.3-P35-1-preview-Windows-x64-portable.zip -Algorithm 
 
 ### 05　Alice 发送第一条消息
 
-![步骤 05。Alice 按 Ctrl+Alt+K 选 Bob，回到聊天框选中全文，按 Ctrl+Alt+E 复制密文，再按 Ctrl+V 覆盖并检查。](images/step-2.png)
+![步骤 05。Alice 按 Ctrl+Alt+K 选 Bob，回到聊天框选中全文，按 Ctrl+Alt+E 复制密文，再按 Ctrl+V 覆盖并检查。](images/encrypt-and-send.png)
 
 1. **选人。** Alice 在与 Bob 的聊天窗口按 `Ctrl+Alt+K`，点击联系人 Bob。AigisType 自动收起。若未填备注，请按配对时核对的身份选择对应的待确认联系人。
 2. **写消息。** 回到同一个聊天输入框，输入「明天下午三点，公园见。」完成输入法选词后，选中整段文字，包括标点。
@@ -56,7 +56,7 @@ Get-FileHash .\AigisType-v0.3-P35-1-preview-Windows-x64-portable.zip -Algorithm 
 
 ### 06–07　Bob 查看并回复，Alice 完成确认
 
-![步骤 06 至 07。Bob 成功查看后可以回复，Alice 仍在等待。Alice 成功查看 Bob 的回复后，两端都完成确认。](images/step-3.png)
+![步骤 06 至 07。Bob 成功查看后可以回复，Alice 仍在等待。Alice 成功查看 Bob 的回复后，两端都完成确认。](images/first-reply.png)
 
 **06 · Bob 先查看，再回复**
 
@@ -107,3 +107,9 @@ Alice 使用默认快捷键。Bob 的 K、E、D、V 四个全局快捷键需要�
 - **选区不可用。** 输入框必须支持读取可编辑选区。加密失败时不要直接发送。查看密文时若无法框选，可手动复制完整密文并按住 `Ctrl+Alt+V`。
 - **保护资料库。** 保留程序目录下的 `data`，使用原 Windows 用户打开。不要把资料库、私钥或含个人数据的整个运行目录发给别人。未完成的配对在锁定或退出后需要重新开始。
 - **了解测试版边界。** 当前 EXE 尚未签名。聊天平台仍可观察消息长度和发送时间，旧密文也可能被再次转发。涉及付款、授权等重要事项时，请独立核实对方身份和消息时效。
+
+---
+
+**项目作者** · [KennethXu05](https://github.com/KennethXu05)
+
+本项目由作者独立维护，开发、测试及文档编写过程中使用了 OpenAI Codex 辅助。项目与 OpenAI 无官方合作或背书关系。
