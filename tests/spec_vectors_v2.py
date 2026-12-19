@@ -1,4 +1,4 @@
-"""Independent AT2 §11 fixtures using hashlib and the verified project libsodium DLL."""
+"""Independent AT2 §11 fixtures using hashlib and the verified project libsodium library."""
 import base64
 import ctypes as c
 import hashlib
@@ -98,10 +98,16 @@ class Vectors(unittest.TestCase):
                         self.assertEqual((code, written.value), (-1, 0))
 
 
-if __name__ == "__main__":
-    DLL = Path(sys.argv.pop(1)).resolve()
+def run_vectors(library, expected):
+    global DLL
+    DLL = library.resolve()
     with DLL.open("rb") as archive:
-        assert hashlib.file_digest(archive, "sha256").hexdigest() == (
-            "fb07f569fffab802f5636cbcb34744ff99e6d797abdcb2ce1ed66dbf894e3268"
-        )
-    unittest.main(verbosity=2)
+        if hashlib.file_digest(archive, "sha256").hexdigest() != expected:
+            raise RuntimeError("libsodium SHA-256 mismatch")
+    result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Vectors))
+    if not result.wasSuccessful():
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    run_vectors(Path(sys.argv[1]), "fb07f569fffab802f5636cbcb34744ff99e6d797abdcb2ce1ed66dbf894e3268")

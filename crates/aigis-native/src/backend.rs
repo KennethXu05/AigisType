@@ -2,7 +2,6 @@ use super::*;
 use std::{
     cell::Cell,
     ffi::{c_char, c_int, c_void},
-    os::windows::ffi::OsStrExt,
     ptr::{null, null_mut},
     sync::{
         atomic::{compiler_fence, Ordering},
@@ -24,7 +23,7 @@ pub enum Error {
 }
 
 #[link(name = "pqmagic_std", kind = "static")]
-#[link(name = "advapi32")]
+#[cfg_attr(windows, link(name = "advapi32"))]
 unsafe extern "C" {
     fn pqmagic_aigis_enc_3_std_keypair_internal(pk: *mut u8, sk: *mut u8, coins: *mut u8) -> c_int;
     fn pqmagic_aigis_enc_3_std_enc_internal(
@@ -55,11 +54,13 @@ unsafe extern "C" {
     ) -> c_int;
 }
 
+#[cfg(windows)]
 #[link(name = "bcrypt")]
 unsafe extern "system" {
     fn BCryptGenRandom(alg: *mut c_void, buffer: *mut u8, len: u32, flags: u32) -> i32;
 }
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn LoadLibraryExW(path: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
@@ -68,9 +69,20 @@ unsafe extern "system" {
 }
 
 macro_rules! sodium_exports {
-    ($($(#[$attr:meta])* $field:ident: $export:literal => $abi:ty),+ $(,)?) => {
-        struct Sodium { $($(#[$attr])* $field: $abi),+ }
+    ($($(#[$attr:meta])* $field:ident: $export:literal => unsafe extern "C" fn($($arg:ty),*) -> $ret:ty),+ $(,)?) => {
+        struct Sodium { $($(#[$attr])* $field: unsafe extern "C" fn($($arg),*) -> $ret),+ }
+        #[cfg(target_os = "macos")]
+        #[link(name = "sodium", kind = "static")]
+        unsafe extern "C" {
+            $($(#[$attr])* #[link_name = $export] fn $field($(_: $arg),*) -> $ret;)+
+        }
         impl Sodium {
+            #[cfg(target_os = "macos")]
+            fn load() -> Result<Self, Error> {
+                Self { $($(#[$attr])* $field),+ }.checked()
+            }
+
+            #[cfg(windows)]
             fn resolve(module: *mut c_void) -> Result<Self, Error> {
                 Ok(Self {
                     $($(#[$attr])* $field: {
@@ -81,7 +93,7 @@ macro_rules! sodium_exports {
                         if symbol.is_null() {
                             return Err(Error::Dependency);
                         }
-                        unsafe { std::mem::transmute::<*mut c_void, $abi>(symbol) }
+                        unsafe { std::mem::transmute::<*mut c_void, unsafe extern "C" fn($($arg),*) -> $ret>(symbol) }
                     }),+
                 })
             }
@@ -108,7 +120,7 @@ sodium_exports! {
 
 // The pinned Sodium build requests 16 random bytes for its allocation canary
 // during synchronous initialization. Obtain them through the fallible OS API
-// before calling Sodium. All protocol randomness also comes directly from Windows.
+// before calling Sodium. All protocol randomness also comes directly from the OS.
 const CANARY_BYTES: usize = 16;
 
 thread_local! {
@@ -126,7 +138,7 @@ struct InitRng {
 }
 
 extern "C" fn init_rng_name() -> *const c_char {
-    c"bcrypt-init".as_ptr()
+    c"system-init".as_ptr()
 }
 
 extern "C" fn unexpected_rng_call() -> u32 {
@@ -155,7 +167,9 @@ static INIT_RNG: InitRng = InitRng {
 };
 
 impl Sodium {
+    #[cfg(windows)]
     fn load() -> Result<Self, Error> {
+        use std::os::windows::ffi::OsStrExt;
         const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: u32 = 0x100;
         const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
         let path = std::env::current_exe()
@@ -174,23 +188,24 @@ impl Sodium {
         if module.is_null() {
             return Err(Error::Dependency);
         }
-        let lib = Self::resolve(module).and_then(|lib| {
-            // SAFETY: ABI matches the pinned headers. The version is a library-owned C string.
-            let version = unsafe { (lib.version)() };
-            if version.is_null()
-                || unsafe { std::ffi::CStr::from_ptr(version) }.to_bytes() != b"1.0.20"
-            {
-                return Err(Error::Dependency);
-            }
-            lib.initialize()?;
-            Ok(lib)
-        });
+        let lib = Self::resolve(module).and_then(Self::checked);
         if lib.is_err() {
             // SAFETY: sole successful load above, with no exported pointer retained on error.
             unsafe { FreeLibrary(module) };
         }
         // On success the process holds the module for the lifetime of the resolved pointers.
         lib
+    }
+
+    fn checked(self) -> Result<Self, Error> {
+        // SAFETY: the pinned ABI returns a library-owned C string.
+        let version = unsafe { (self.version)() };
+        if version.is_null() || unsafe { std::ffi::CStr::from_ptr(version) }.to_bytes() != b"1.0.20"
+        {
+            return Err(Error::Dependency);
+        }
+        self.initialize()?;
+        Ok(self)
     }
 
     fn initialize(&self) -> Result<(), Error> {
@@ -323,6 +338,16 @@ fn fill_random(bytes: &mut [u8]) -> Result<(), Error> {
     if FAIL_RANDOM.with(|fault| fault.replace(false)) {
         return Err(Error::Random);
     }
+    let status = system_random(bytes)?;
+    if status != 0 {
+        wipe(bytes);
+        return Err(Error::Random);
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn system_random(bytes: &mut [u8]) -> Result<i32, Error> {
     const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 2;
     let len = u32::try_from(bytes.len()).map_err(|_| Error::Length)?;
     // SAFETY: buffer is writable for len bytes and the system RNG flag requires a null handle.
@@ -334,11 +359,17 @@ fn fill_random(bytes: &mut [u8]) -> Result<(), Error> {
             BCRYPT_USE_SYSTEM_PREFERRED_RNG,
         )
     };
-    if status != 0 {
-        wipe(bytes);
-        return Err(Error::Random);
+    Ok(status)
+}
+
+#[cfg(target_os = "macos")]
+fn system_random(bytes: &mut [u8]) -> Result<i32, Error> {
+    #[link(name = "Security", kind = "framework")]
+    unsafe extern "C" {
+        fn SecRandomCopyBytes(rng: *const c_void, count: usize, bytes: *mut u8) -> i32;
     }
-    Ok(())
+    // SAFETY: null selects kSecRandomDefault and the full slice is writable.
+    Ok(unsafe { SecRandomCopyBytes(null(), bytes.len(), bytes.as_mut_ptr()) })
 }
 
 pub fn random<const N: usize>() -> Result<[u8; N], Error> {

@@ -1,4 +1,4 @@
-"""Run AT2 through two independent Windows processes with separate synthetic test directories."""
+"""Run AT2 through two independent processes with separate synthetic test directories."""
 from contextlib import ExitStack
 import hashlib
 from pathlib import Path

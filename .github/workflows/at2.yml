@@ -1,0 +1,49 @@
+name: AT2 interop
+on:
+  push:
+    branches: [main, codex/p4-at2-interop]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            rust: 1.100.1-x86_64-pc-windows-gnu
+            arch: X64
+          - os: macos-15
+            rust: 1.100.1-aarch64-apple-darwin
+            arch: ARM64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: '1'
+      RUSTUP_TOOLCHAIN: ${{ matrix.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12.10'
+      - name: Install pinned build tools
+        shell: bash
+        run: |
+          test "$RUNNER_ARCH" = "${{ matrix.arch }}"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+          python -m pip install --only-binary=:all: --require-hashes -r scripts/p4-tools.txt
+      - name: Verify native libraries and AT2
+        run: python -u scripts/verify_p4.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-${{ matrix.os }}-${{ github.run_attempt }}
+          path: build/p4/verified.json
+          if-no-files-found: error
+          retention-days: 7
