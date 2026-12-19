@@ -1,0 +1,21 @@
+name: Exchange one validated AT2 envelope
+description: Transfer only the current public packet, never a peer directory
+inputs:
+  phase:
+    description: AT2 exchange step
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: at2-${{ runner.os }}-${{ github.run_attempt }}-${{ inputs.phase }}
+        path: build/p4/exchange/${{ inputs.phase }}.bin
+        if-no-files-found: error
+        retention-days: 1
+        compression-level: 0
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PHASE: ${{ inputs.phase }}
+      run: python -B tests/at2_runner.py "$PHASE"

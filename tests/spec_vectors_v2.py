@@ -65,6 +65,8 @@ class Vectors(unittest.TestCase):
     def test_direct_and_tampering(self):
         fields = vectors()
         sodium = c.CDLL(str(DLL))
+        sodium.sodium_version_string.restype = c.c_char_p
+        self.assertEqual(sodium.sodium_version_string(), b"1.0.20")
         self.assertGreaterEqual(sodium.sodium_init(), 0)
         enc = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt
         dec = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt
@@ -98,16 +100,20 @@ class Vectors(unittest.TestCase):
                         self.assertEqual((code, written.value), (-1, 0))
 
 
-def run_vectors(library, expected):
+def run_vectors(library):
+    """Use only after verifying the legacy DLL or building from digest-locked archives."""
     global DLL
     DLL = library.resolve()
-    with DLL.open("rb") as archive:
-        if hashlib.file_digest(archive, "sha256").hexdigest() != expected:
-            raise RuntimeError("libsodium SHA-256 mismatch")
     result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Vectors))
     if not result.wasSuccessful():
         raise SystemExit(1)
 
 
 if __name__ == "__main__":
-    run_vectors(Path(sys.argv[1]), "fb07f569fffab802f5636cbcb34744ff99e6d797abdcb2ce1ed66dbf894e3268")
+    library = Path(sys.argv[1]).resolve()
+    with library.open("rb") as archive:
+        if hashlib.file_digest(archive, "sha256").hexdigest() != (
+            "fb07f569fffab802f5636cbcb34744ff99e6d797abdcb2ce1ed66dbf894e3268"
+        ):
+            raise RuntimeError("libsodium SHA-256 mismatch")
+    run_vectors(library)

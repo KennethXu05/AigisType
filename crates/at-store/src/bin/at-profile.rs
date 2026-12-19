@@ -1,4 +1,4 @@
-use at_protocol::{Pairing, PairingView, MAX_BODY, MAX_FRAME};
+use at_protocol::{wire, Pairing, PairingView, MAX_BODY, MAX_FRAME};
 use at_store::{ContactSettings, Deletion, Error, Profile};
 use std::{
     fmt::Write as _,
@@ -169,11 +169,24 @@ fn execute(
             let text = std::str::from_utf8(&draft.0).map_err(|_| Error::Format)?;
             let target = profile.target(array(sid)?)?;
             let packet = profile.prepare_direct(target, text)?;
+            if *output == "-" {
+                let mut text = String::new();
+                profile.export_direct(&packet, |bytes| {
+                    text = wire::encode_text(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
+                    Ok(())
+                })?;
+                return Ok(text);
+            }
             profile.export_direct(&packet, |packet| save(output, packet))?;
             Ok("sent".into())
         }
-        ["view", file] => {
-            let view = profile.open_direct(&read(file, MAX_FRAME)?, || true)?;
+        [mode @ ("view" | "view-text"), source] => {
+            let raw = if *mode == "view-text" {
+                wire::decode_text(source).map_err(|_| Error::Format)?
+            } else {
+                read(source, MAX_FRAME)?
+            };
+            let view = profile.open_direct(&raw, || true)?;
             let digest = aigis_native::Crypto::new()?.sha256(view.text().as_bytes())?;
             let alias = profile
                 .contacts("", None)?

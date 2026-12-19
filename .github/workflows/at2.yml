@@ -39,11 +39,54 @@ jobs:
           test "$RUNNER_ARCH" = "${{ matrix.arch }}"
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
           python -m pip install --only-binary=:all: --require-hashes -r scripts/p4-tools.txt
+      - name: Isolate synthetic profiles in a disposable Keychain
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          echo "DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer" >> "$GITHUB_ENV"
+          keychain="$RUNNER_TEMP/at2.keychain-db"
+          password="$(openssl rand -hex 32)"
+          security create-keychain -p "$password" "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 1800 "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security default-keychain -d user -s "$keychain"
       - name: Verify native libraries and AT2
         run: python -u scripts/verify_p4.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-${{ matrix.os }}-${{ github.run_attempt }}
-          path: build/p4/verified.json
+          path: |
+            build/p4/verified.json
+            build/p4/headless.tar.gz
           if-no-files-found: error
           retention-days: 7
+      - name: Reject non-packets and mismatched safety codes
+        shell: bash
+        run: |
+          exe=build/p4/cargo/release/at-profile
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          python -B tests/at2_exchange_rejection.py "$exe"
+      - name: Start two isolated profile processes
+        run: python -B tests/at2_runner.py start
+      - uses: ./.github/actions/at2-phase
+        with:
+          phase: invite
+      - uses: ./.github/actions/at2-phase
+        with:
+          phase: response
+      - uses: ./.github/actions/at2-phase
+        with:
+          phase: checks
+      - uses: ./.github/actions/at2-phase
+        with:
+          phase: first
+      - uses: ./.github/actions/at2-phase
+        with:
+          phase: reply
+      - name: Delete disposable Keychain
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          keychain="$RUNNER_TEMP/at2.keychain-db"
+          if [[ -f "$keychain" ]]; then security delete-keychain "$keychain"; fi

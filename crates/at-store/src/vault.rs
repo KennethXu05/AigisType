@@ -1,6 +1,6 @@
 use super::{sqlite::Db, Error};
 use aigis_native::{random, Crypto, LocalKeys, Plaintext, SecretBytes};
-use at_platform::dpapi::{protect_current_user, unprotect_current_user};
+use at_platform::protection::{protect_current_user, unprotect_current_user};
 use std::{ffi::CStr, fs::OpenOptions, io, path::Path};
 
 pub(crate) const IDENTITY: i64 = 1;

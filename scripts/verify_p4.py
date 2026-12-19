@@ -80,12 +80,16 @@ def sodium(work):
     with tarfile.open(path) as archive:
         if WIN:
             dll = RELEASE / "libsodium.dll"
-            dll.write_bytes(archive.extractfile("libsodium-win64/bin/libsodium-26.dll").read())
-            require(sha(dll) == "1c930944e46a7efa3aba4a9a908cff55c0398a2661d57e3dc26db3083746e911",
-                    "libsodium DLL digest differs")
-            deps = TARGET / "debug/deps"
-            deps.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(dll, deps / dll.name)
+            # The upstream DLL also needs a compiler runtime DLL. Relink the
+            # same distribution's static library with a self-contained runtime.
+            lib = work / "libsodium.a"
+            lib.write_bytes(archive.extractfile("libsodium-win64/lib/libsodium.a").read())
+            require(sha(lib) == "b8e7168c9f7f8b9890c2b3b1d528ce0d4178ce91f80c8a11ab9989b8e1f495da",
+                    "libsodium static archive digest differs")
+            run("gcc", "-shared", "-static-libgcc", "-Wl,--export-all-symbols",
+                "-Wl,--whole-archive", lib, "-Wl,--no-whole-archive", "-ladvapi32",
+                "-o", "libsodium.dll", cwd=work)
+            shutil.copyfile(work / "libsodium.dll", dll)
             return dll
         archive.extractall(work, filter="data")
     src = work / "libsodium-1.0.20"
@@ -96,35 +100,106 @@ def sodium(work):
     return libs / "libsodium.dylib"
 
 
+def windows_compiler(work):
+    name = "w64devkit-x64-2.12.1.7z.exe"
+    archive = ROOT / "third_party" / name
+    fetch(archive, "https://github.com/skeeto/w64devkit/releases/download/v2.12.1/" + name,
+          "4b83a2d99084cd47a63d7845cfcf6cb21423a2b941ef59f7b17d152d82e3333a")
+    run("tar", "-xf", archive, "-C", work)
+    gcc = work / "w64devkit/bin/gcc.exe"
+    require(gcc.is_file(), "missing w64devkit compiler")
+    os.environ["PATH"] = os.pathsep.join((str(gcc.parent), os.environ["PATH"]))
+    require(subprocess.check_output(["gcc", "-dumpmachine"]).strip() == b"x86_64-w64-mingw32",
+            "expected MinGW x64")
+    run("gcc", "--version")
+
+
+def test(*flags):
+    if WIN:
+        # Cargo test executables do not always live in debug/deps. Stage the DLL
+        # only beside the artifacts Cargo reports for this exact feature set.
+        raw = subprocess.check_output(["cargo", "test", *flags, "--no-run", "--message-format=json"],
+                                      cwd=ROOT, timeout=300)
+        dirs = {Path(event["executable"]).resolve().parent
+                for event in map(json.loads, raw.splitlines())
+                if event["reason"] == "compiler-artifact" and event.get("executable")}
+        require(dirs and all(d.is_relative_to(TARGET.resolve()) for d in dirs), "test locations")
+        for folder in dirs:
+            shutil.copyfile(RELEASE / "libsodium.dll", folder / "libsodium.dll")
+    run("cargo", "test", *flags)
+
+
+def package(binaries):
+    # Deliberate allowlist: no test directories, databases, toolchain or logs.
+    with tarfile.open(OUT / "headless.tar.gz", "w:gz") as output:
+        for file in [*binaries, OUT / "verified.json", ROOT / "LICENSE",
+                     ROOT / "third_party/libsodium-1.0.20-LICENSE.txt"]:
+            output.add(file, arcname=file.name, recursive=False)
+        with tarfile.open(ARCHIVE) as source:
+            license_file = source.getmember(f"PQMagic-{COMMIT}/LICENSE")
+            stream = source.extractfile(license_file)
+            license_file.name = "PQMagic-LICENSE"
+            output.addfile(license_file, stream)
+
+
 def main():
     require(WIN or sys.platform == "darwin", "unsupported host")
     require(__debug__, "enable Python assertions")
+    if WIN and not shutil.which("cargo"):
+        # Optional project-local Rust distribution on the development machine.
+        from rust_env import prepare
+        os.environ.update(prepare())
+    if WIN and not shutil.which("cmake"):
+        tools = OUT / "tools"
+        os.environ["PATH"] = os.pathsep.join((str(tools / "cmake/data/bin"), str(tools / "bin"),
+                                              os.environ["PATH"]))
     print(platform.platform(), platform.machine(), sys.version)
-    for tool in ("cmake", "ninja", "gcc" if WIN else "clang", "rustc", "cargo"):
+    rust = subprocess.check_output(["rustc", "-Vv"], encoding="utf8")
+    require("release: 1.100.1\n" in rust, "expected Rust 1.100.1")
+    if WIN:
+        require("host: x86_64-pc-windows-gnu" in rust, "expected GNU x64 Rust")
+    for tool in ("cmake", "ninja", "rustc", "cargo"):
         run(tool, "--version")
     NATIVE.mkdir(parents=True, exist_ok=True)
     RELEASE.mkdir(parents=True, exist_ok=True)
     os.environ.update(CARGO_TARGET_DIR=str(TARGET), AT_PQMAGIC_LIB_DIR=str(NATIVE))
+    if WIN:
+        libdir = Path(subprocess.check_output(["rustc", "--print", "target-libdir"],
+                                              encoding="utf8").strip())
+        os.environ["PATH"] = os.pathsep.join((str(libdir.parent / "bin"), os.environ["PATH"]))
+        os.environ["RUSTFLAGS"] = "-C linker=rust-lld -C linker-flavor=ld.lld"
     run("cargo", "test", "--locked", "--offline", "-p", "at-protocol", "--no-default-features")
-    with tempfile.TemporaryDirectory(dir=OUT) as temp:
+    # Native tools may not support non-ASCII source paths on Windows.
+    with tempfile.TemporaryDirectory(dir=None if WIN else OUT, prefix="at2-") as temp:
         work = Path(temp)
+        if WIN:
+            windows_compiler(work)
+        else:
+            run("clang", "--version")
         pqmagic(work)
         lib = sodium(work)
         sys.path.insert(0, str(ROOT / "tests"))
         from spec_vectors_v2 import run_vectors
-        run_vectors(lib, sha(lib))
-    flags = ["--locked", "--offline", "--workspace", "--features", "at-protocol/native"]
+        print("libsodium vector library SHA-256", sha(lib))
+        run_vectors(lib)
+    flags = ["--locked", "--offline", "--workspace", "--features", "at-store/profiles"]
+    test("--locked", "--offline", "-p", "at-protocol", "--features", "native")
     run("cargo", "fmt", "--all", "--", "--check")
     run("cargo", "clippy", *flags, "--all-targets", "--", "-D", "warnings")
-    run("cargo", "test", *flags)
+    test(*flags)
     run("cargo", "build", *flags, "--release")
     peer = RELEASE / ("at-peer" + EXE)
     run(sys.executable, "tests/at2_two_processes.py", peer)
-    outputs = [peer, NATIVE / "libpqmagic_std.a", RELEASE / "libsodium.dll" if WIN else NATIVE / "libsodium.a"]
-    result = dict(system=platform.platform(), arch=platform.machine(), pqmagic=COMMIT,
+    (ROOT / "build/p2").mkdir(exist_ok=True)
+    profile = RELEASE / ("at-profile" + EXE)
+    run(sys.executable, "tests/at2_profiles.py", profile)
+    run(sys.executable, "tests/at2_exchange.py", profile)
+    outputs = [peer, profile, NATIVE / "libpqmagic_std.a", RELEASE / "libsodium.dll" if WIN else NATIVE / "libsodium.a"]
+    result = dict(compiler=rust.splitlines()[0], system=platform.platform(), arch=platform.machine(), pqmagic=COMMIT,
                   sodium=SODIUM_HASH, flags=BASE, vectors=VECTORS,
                   sha256={file.name: sha(file) for file in outputs})
     (OUT / "verified.json").write_text(json.dumps(result, indent=2), encoding="utf8")
+    package([peer, profile, RELEASE / "libsodium.dll"] if WIN else [peer, profile])
     print("PASS AT2 native and two-process tests", result)
 
 

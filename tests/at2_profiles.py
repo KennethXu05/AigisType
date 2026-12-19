@@ -1,4 +1,4 @@
-"""Exercise P2 on two independent Windows processes, then reopen their SQLite profiles."""
+"""Exercise P2 on two independent processes, then reopen their SQLite profiles."""
 from contextlib import ExitStack
 from pathlib import Path
 import sys
@@ -101,7 +101,7 @@ def run(executable):
             a.command("view inbox.aigis", "error Protocol(Unknown)")
             a.command("view sent.aigis", "error Protocol(Unknown)")
             a.stop()
-        print("PASS CT-01/02 DM-04 two Windows profiles survive lock and process restarts, rename is local, deletion stays in force")
+        print("PASS CT-01/02 DM-04 two protected profiles survive lock and process restarts, rename is local, deletion stays in force")
 
         with ExitStack() as stack:
             a = stack.enter_context(Peer(executable, folder / "pending-alice"))

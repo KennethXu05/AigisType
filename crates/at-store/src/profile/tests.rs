@@ -83,9 +83,9 @@ fn count(path: &Path, kind: i64) -> i64 {
 }
 
 #[test]
-fn dpapi_sqlite_identity_metadata_outbound_and_old_messages_survive() {
+fn protected_sqlite_identity_metadata_outbound_and_old_messages_survive() {
     eprintln!(
-        "ST-01 uses Windows system SQLite {}",
+        "ST-01 uses system SQLite {}",
         crate::sqlite_version().unwrap()
     );
     let scratch = Directory::new();
@@ -331,14 +331,14 @@ fn stale_writers_and_wrong_keys_or_corrupt_records_fail_closed() {
     assert_eq!(profile.identity(), Err(Error::Locked));
     assert_eq!(fs::read(&damaged).unwrap(), before);
 
-    let broken_dpapi = scratch.db("damaged-wrap.sqlite");
-    fs::copy(&a_path, &broken_dpapi).unwrap();
+    let broken_wrap = scratch.db("damaged-wrap.sqlite");
+    fs::copy(&a_path, &broken_wrap).unwrap();
     {
-        let db = Db::open(&broken_dpapi).unwrap();
+        let db = Db::open(&broken_wrap).unwrap();
         db.run(c"UPDATE header SET wrapped=zeroblob(length(wrapped))")
             .unwrap();
     }
-    let mut profile = Profile::existing(&broken_dpapi).unwrap();
+    let mut profile = Profile::existing(&broken_wrap).unwrap();
     assert_eq!(profile.unlock(), Err(Error::Protection));
 }
 

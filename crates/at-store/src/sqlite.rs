@@ -16,8 +16,10 @@ const SQLITE_TEXT: c_int = 3;
 const SQLITE_BLOB: c_int = 4;
 const SQLITE_OPEN_READWRITE: c_int = 2;
 const SQLITE_OPEN_PRIVATECACHE: c_int = 0x0004_0000;
+#[cfg(windows)]
 const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn LoadLibraryExW(path: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
@@ -29,9 +31,18 @@ type Handle = *mut c_void;
 type Destructor = Option<unsafe extern "C" fn(*mut c_void)>;
 
 macro_rules! exports {
-    ($($field:ident: $name:ident => $abi:ty),+ $(,)?) => {
-        struct Sqlite { $($field: $abi),+ }
+    ($($field:ident: $name:ident => unsafe extern "C" fn($($arg:ty),*) -> $ret:ty),+ $(,)?) => {
+        struct Sqlite { $($field: unsafe extern "C" fn($($arg),*) -> $ret),+ }
         impl Sqlite {
+            #[cfg(target_os = "macos")]
+            fn load() -> Result<Self, Error> {
+                #[link(name = "sqlite3")]
+                unsafe extern "C" {
+                    $(fn $name($(_: $arg),*) -> $ret;)+
+                }
+                Ok(Self { $($field: $name),+ })
+            }
+            #[cfg(windows)]
             fn resolve(module: Handle) -> Result<Self, Error> {
                 Ok(Self {
                     $($field: {
@@ -42,7 +53,7 @@ macro_rules! exports {
                             return Err(Error::Unavailable);
                         }
                         // SAFETY: exported SQLite C ABI in the Windows system library.
-                        unsafe { std::mem::transmute::<*mut c_void, $abi>(symbol) }
+                        unsafe { std::mem::transmute::<*mut c_void, unsafe extern "C" fn($($arg),*) -> $ret>(symbol) }
                     }),+
                 })
             }
@@ -68,6 +79,7 @@ exports! {
     version: sqlite3_libversion => unsafe extern "C" fn() -> *const c_char,
 }
 
+#[cfg(windows)]
 impl Sqlite {
     fn load() -> Result<Self, Error> {
         let name: Vec<u16> = "winsqlite3.dll".encode_utf16().chain([0]).collect();

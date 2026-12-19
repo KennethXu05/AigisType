@@ -20,3 +20,7 @@ __pycache__/
 /third_party/*.tgz
 /third_party/*.zip
 /AGENTS.md
+/third_party/*.tar.gz
+/third_party/*.tar.xz
+/third_party/*.whl
+/third_party/*.7z.exe
