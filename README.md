@@ -2,13 +2,19 @@
 
 Windows 11 x64 · 一对一消息加密 · **v0.3.5.1-beta**
 
-在 AigisType 里选人，在聊天框里写消息。快捷键把选中的文字加密并复制，你用密文覆盖原文后手动发送。对方按住快捷键即可临时查看。
+## 1. 项目简介
+
+**AigisType 是一款基于国产后量子密码算法的轻量级桌面工具，用于 Windows 11 上的一对一消息加密。** 你可以继续使用熟悉的聊天软件和输入法，无需注册新账号或搭建消息服务器。
+
+首次配对时，双方交换邀请和应答文件，使用 [PQMagic](https://github.com/pqcrypto-cn/PQMagic/blob/main/README_CN.md) 提供的国产后量子算法 **Aigis-Sig** 验证签名、**Aigis-Enc** 建立共享秘密。两人通过可信渠道核对安全码，再各自成功解密一次对方的消息，完成双向确认。
+
+日常聊天时，在 AigisType 里选人，回到聊天框写好消息并选中全文。按快捷键加密并复制，再用密文覆盖原文，检查后手动发送。对方按住快捷键即可临时查看。**加密和解密在本机完成，聊天软件仍能接触加密前的草稿。**
 
 [下载 Windows 便携版](https://github.com/KennethXu05/AigisType/releases/download/v0.3.5.1-beta/AigisType-v0.3-P35-1-preview-Windows-x64-portable.zip) · [版本说明](https://github.com/KennethXu05/AigisType/releases/tag/v0.3.5.1-beta) · [SHA256.txt](https://github.com/KennethXu05/AigisType/releases/download/v0.3.5.1-beta/SHA256.txt)
 
 [浏览源码](crates/) · [下载主分支源码](https://github.com/KennethXu05/AigisType/archive/refs/heads/main.zip) · [构建与测试](docs/BUILD-Windows.md) · [MIT 许可证](LICENSE)
 
-## 1. 下载与运行
+## 2. 下载与运行
 
 1. 双方各自下载上面的便携版。在发布页手动下载时，选 **Assets** 下以 `Windows-x64-portable.zip` 结尾的文件。该测试版发布早于源码公开，旧标签的 `Source code` 压缩包仅包含当时的仓库文档。最新源码请从主分支下载。
 2. 将 ZIP 完整解压到可写目录，保留 `AigisType.exe`、`libsodium.dll` 和 `WebView2Loader.dll`。如有旧版运行，先从托盘退出旧版。
@@ -25,7 +31,7 @@ Get-FileHash .\AigisType-v0.3-P35-1-preview-Windows-x64-portable.zip -Algorithm 
 
 </details>
 
-## 2. 使用方法
+## 3. 使用方法
 
 下文以两个人各用一台电脑为例。**Alice 发起邀请，Bob 接受邀请。两人使用相同的快捷键。** 这两个名字是示例，联系人名称由各自在本机填写。已完成配对的用户可以直接从第 05 步开始，任意一方都能先发。
 
@@ -96,13 +102,21 @@ Alice 使用默认快捷键。Bob 的 K、E、D、V 四个全局快捷键需要�
 
 </details>
 
-## 3. 原理
+## 4. 密码算法与参数
 
-- **建立会话。** 两端各自生成本机身份。邀请和应答中使用 Aigis-Sig 验证签名，通过 Aigis-Enc 建立共享秘密。双方核对安全码，将本次配对与现实中的联系人对应起来。
-- **分方向加密。** AT2 协议通过 HKDF-SHA256 派生不同方向的密钥。每条消息使用 XChaCha20-Poly1305 加密并校验完整性。短消息编码为以 `AT2.` 开头的文本，由用户通过原聊天软件转发。
-- **双向确认。** Bob 第一次成功验证并解密 Alice 的消息时，Bob 端确认会话。Alice 也需要成功验证并解密 Bob 的回复。两端分别记录结果，因此短时间内双方的联系人状态可能不同。
+当前版本使用 **AT2 协议，密码套件编号为 `0x01`**。后量子算法用于首次配对时的签名和密钥封装，日常消息使用配对后派生的对称密钥加密。
 
-## 4. 注意事项
+| 用途 | 算法 | 当前实现 |
+| --- | --- | --- |
+| 身份签名 | Aigis-Sig-II | 对邀请和应答签名。公钥 1,312 字节，签名 2,445 字节。 |
+| 密钥封装 | Aigis-Enc-III | 每次配对生成新的封装密钥对。公钥 992 字节，封装密文 1,056 字节，共享秘密 32 字节。 |
+| 握手摘要与安全码 | SHA-256 | 对邀请和应答计算握手摘要，再分别计算会话标识与安全码。安全码取核对摘要的前 16 字节，显示为 8 组十六进制字符。 |
+| 会话密钥派生 | HKDF-SHA256 | 以握手摘要为盐，从共享秘密派生密钥。Alice → Bob 和 Bob → Alice 各使用独立的 32 字节消息密钥。 |
+| 消息加密与完整性校验 | XChaCha20-Poly1305-IETF | 每条消息生成 24 字节随机数（nonce），认证标签为 16 字节。验证失败时不显示正文。 |
+
+Aigis-Sig 与 Aigis-Enc 使用 PQMagic 原版算法的 **SHAKE 模式**。消息加密和密钥派生由 libsodium 提供。可查阅[构建参数](scripts/p0.py)、[算法长度常量](crates/aigis-native/src/lib.rs)、[配对与收发逻辑](crates/at-protocol/src/peer.rs)及[密码库接口](crates/aigis-native/src/backend.rs)。
+
+## 5. 注意事项
 
 - **核对收件人。** 聊天软件可能在同一窗口切换会话。每次加密前都要核对聊天对象和所选联系人。选择最长有效五分钟，成功后清除，锁定或重开联系人页也会清除。
 - **处理长消息。** 按 UTF-8 字节数计算，1–1,060 字节复制为文本，1,061–32,768 字节另存为 `.aigis` 文件。确认保存成功后清空聊天框原文，再发送文件。接收方点「导入文件」→「按住查看」。超限请拆分。
