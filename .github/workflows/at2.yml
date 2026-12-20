@@ -22,7 +22,7 @@ jobs:
             rust: 1.100.1-aarch64-apple-darwin
             arch: ARM64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       PYTHONUTF8: '1'
       RUSTUP_TOOLCHAIN: ${{ matrix.rust }}
@@ -87,6 +87,25 @@ jobs:
       - uses: ./.github/actions/at2-phase
         with:
           phase: resumed
+      - name: Set up desktop frontend tools
+        if: runner.os == 'macOS'
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.15.0'
+          package-manager-cache: false
+      - name: Check AppKit, desktop IPC, pairing and macOS application
+        if: runner.os == 'macOS'
+        run: python -u -B scripts/build_macos.py
+      - name: Save verified Apple Silicon desktop preview
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-macos-arm64-${{ github.run_attempt }}
+          path: |
+            build/p4/desktop/AigisType-macOS-arm64.zip
+            build/p4/desktop/SHA256.txt
+          if-no-files-found: error
+          retention-days: 7
       - name: Delete disposable Keychain
         if: always() && runner.os == 'macOS'
         shell: bash

@@ -1,6 +1,6 @@
 use crate::{
+    platform,
     view::{self, Gate, Ticket},
-    win,
 };
 use aigis_native::{erase_bytes, Crypto};
 use at_protocol::{
@@ -24,6 +24,10 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, EventTarget};
+
+#[cfg(feature = "ci-smoke")]
+#[path = "../../../tests/p43_desktop.rs"]
+pub mod smoke;
 
 pub type Result<T> = std::result::Result<T, String>;
 type Task = Box<dyn FnOnce(&mut Engine) + Send>;
@@ -185,6 +189,8 @@ pub struct Snapshot {
     pub shift: bool,
     pub conflicts: Vec<String>,
     pub no_hotkeys: bool,
+    pub macos: bool,
+    pub accessibility: bool,
 }
 
 #[derive(Serialize)]
@@ -399,6 +405,11 @@ impl Engine {
             shift: self.shift,
             conflicts: self.conflicts.clone(),
             no_hotkeys: self.no_hotkeys,
+            macos: cfg!(target_os = "macos"),
+            #[cfg(windows)]
+            accessibility: false,
+            #[cfg(target_os = "macos")]
+            accessibility: platform::accessibility(),
         };
         if !unlocked {
             return Ok(snapshot);
@@ -599,6 +610,10 @@ impl Engine {
 
     pub fn arm(&mut self, target: Target) -> Result<()> {
         self.touch()?;
+        #[cfg(target_os = "macos")]
+        if !platform::accessibility() {
+            return Err("请先在系统设置中允许 AigisType 使用辅助功能，再选择收件人。".into());
+        }
         if self.no_hotkeys || self.conflicts.iter().any(|k| k == "E") {
             return Err("加密快捷键不可用，请先解决冲突。".into());
         }
@@ -655,7 +670,7 @@ impl Engine {
                     None => {
                         let value =
                             wire::encode_text(packet).map_err(|_| io::ErrorKind::InvalidData)?;
-                        win::clipboard_write(owner, &value, version)
+                        platform::clipboard_write(owner, &value, version)
                             .map_err(|_| io::ErrorKind::WouldBlock.into())
                     }
                 }

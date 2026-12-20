@@ -1,11 +1,22 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(
+    all(windows, not(debug_assertions), not(feature = "ci-smoke")),
+    windows_subsystem = "windows"
+)]
 
 mod engine;
 mod metrics;
 mod outbound;
+#[cfg(windows)]
 mod popup;
 mod view;
+#[cfg(windows)]
 mod win;
+#[cfg(windows)]
+use win as platform;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos::{self as platform, popup};
 
 use engine::{Actor, CreatedInvite, Preview, Result, Snapshot};
 use std::{path::PathBuf, sync::Arc};
@@ -29,12 +40,14 @@ fn from_main(window: &WebviewWindow) -> Result<()> {
 fn show_main(app: &AppHandle, from_key: bool) {
     if let Some(main) = app.get_webview_window("main") {
         if let Some(actor) = app.try_state::<Actor>() {
-            let owner = main.hwnd().ok().map(|h| h.0 as isize);
-            let origin = win::focus()
+            let owner = platform::owner(&main).ok();
+            let origin = platform::focus()
                 .map(|f| f.window)
                 .filter(|w| from_key && Some(*w) != owner);
             actor.outbound.reset(origin);
         }
+        #[cfg(target_os = "macos")]
+        let _ = app.show();
         let _ = main.show();
         let _ = main.unminimize();
         let _ = main.set_focus();
@@ -82,8 +95,22 @@ async fn pick(window: WebviewWindow, save_name: Option<&str>) -> Result<Option<P
         let mut dialog = window
             .dialog()
             .file()
-            .set_parent(&window)
             .add_filter("AigisType 密文", &["aigis"]);
+        #[cfg(windows)]
+        {
+            dialog = dialog.set_parent(&window);
+        }
+        #[cfg(target_os = "macos")]
+        if save_name.as_deref() == Some("AT2-密文.aigis") {
+            // A sheet attached to the hidden contacts window cannot receive input.
+            window
+                .app_handle()
+                .show()
+                .map_err(|_| "无法显示文件对话框。")?;
+        } else {
+            dialog = dialog.set_parent(&window);
+        }
+        #[cfg(windows)]
         if let Some(directory) = std::env::current_exe()
             .ok()
             .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
@@ -238,7 +265,7 @@ async fn select_recipient(
         revision,
     };
     actor.request(move |engine| engine.arm(target)).await?;
-    if window.hide().is_err() {
+    if hide_main(&window).is_err() {
         actor.outbound.reset(None);
         return Err("无法收起联系人窗口，请重试。".into());
     }
@@ -249,7 +276,22 @@ async fn select_recipient(
 fn hide_contacts(window: WebviewWindow, actor: State<'_, Actor>) -> Result<()> {
     from_main(&window)?;
     actor.outbound.reset(None);
-    window.hide().map_err(|_| "无法收起窗口。".to_owned())
+    hide_main(&window).map_err(|_| "无法收起窗口。".to_owned())
+}
+
+fn hide_main(window: &WebviewWindow) -> tauri::Result<()> {
+    #[cfg(windows)]
+    return window.hide();
+    #[cfg(target_os = "macos")]
+    window.app_handle().hide()
+}
+
+#[tauri::command]
+fn request_accessibility(window: WebviewWindow) -> Result<()> {
+    from_main(&window)?;
+    #[cfg(target_os = "macos")]
+    platform::request_accessibility();
+    Ok(())
 }
 
 #[tauri::command]
@@ -258,16 +300,18 @@ fn begin_file_view(
     app: AppHandle,
     actor: State<'_, Actor>,
     keyboard: bool,
+    clipboard: Option<bool>,
 ) -> Result<Option<u32>> {
     from_main(&window)?;
-    let owner = window
-        .hwnd()
-        .map_err(|_| "文件查看窗不可用。".to_owned())?
-        .0 as isize;
+    let owner = platform::owner(&window).map_err(|_| "查看窗口不可用。")?;
     Ok(view::begin(
         &app,
         &actor,
-        view::Source::File { keyboard },
+        if cfg!(target_os = "macos") && clipboard == Some(true) {
+            view::Source::ClipboardButton { keyboard }
+        } else {
+            view::Source::File { keyboard }
+        },
         Some(owner),
     ))
 }
@@ -288,6 +332,22 @@ fn end_file_view(
 fn window_ready(window: WebviewWindow) -> Result<()> {
     from_main(&window)?;
     metrics::ready();
+    #[cfg(feature = "ci-smoke")]
+    {
+        let app = window.app_handle().clone();
+        let actor = app.state::<Actor>().inner().clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(err) = actor.request(engine::smoke::run).await {
+                eprintln!("Desktop smoke failed: {err}");
+                app.exit(1);
+            } else {
+                println!(
+                    "PASS WebView IPC, desktop pairing, both directions, lock and resumed sends"
+                );
+                app.exit(0);
+            }
+        });
+    }
     Ok(())
 }
 
@@ -348,16 +408,18 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     let mut builder = TrayIconBuilder::with_id("aigis-tray")
         .menu(&menu)
         .tooltip("AigisType")
-        .show_menu_on_left_click(false)
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_tray_icon_event(|tray, event| {
-            if matches!(
-                event,
-                TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                }
-            ) {
+            if cfg!(windows)
+                && matches!(
+                    event,
+                    TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    }
+                )
+            {
                 show_main(tray.app_handle(), false);
             }
         })
@@ -413,10 +475,23 @@ fn main() {
             return;
         }
     }
+    #[cfg(target_os = "macos")]
+    let root = platform::profile_dir(&profile).expect("macOS user home directory");
+    #[cfg(windows)]
     let root = std::env::current_exe()
         .expect("executable path")
         .with_file_name("data")
         .join(&profile);
+    #[cfg(feature = "ci-smoke")]
+    let root = {
+        // Never run fixture operations on an existing account or profile.
+        let _ = root;
+        let scratch =
+            PathBuf::from(std::env::var_os("AT_SMOKE_DIR").expect("isolated test directory"))
+                .join("fresh");
+        std::fs::create_dir(&scratch).expect("new synthetic profile only");
+        scratch
+    };
     metrics::start(&root, started);
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -442,30 +517,40 @@ fn main() {
             begin_file_view,
             end_file_view,
             window_ready,
+            request_accessibility,
         ])
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             std::fs::create_dir_all(&root)?;
             let label = if profile == "default" {
                 "AigisType".to_owned()
             } else {
                 format!("AigisType · {profile}")
             };
+            #[cfg(windows)]
             let webview_data = root.join("webview");
             let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title(label)
                 .inner_size(512.0, 650.0)
                 .min_inner_size(410.0, 440.0)
                 .center()
-                .visible(true)
+                .visible(!cfg!(all(windows, feature = "ci-smoke")))
                 .devtools(false)
-                .data_directory(webview_data)
-                .on_navigation(local)
-                .build()?;
+                .on_navigation(local);
+            #[cfg(windows)]
+            let main = main.data_directory(webview_data);
+            #[cfg(target_os = "macos")]
+            let main = main.incognito(true);
+            let main = main.build()?;
             popup::initialize()?;
             let mut conflicts = Vec::new();
             if !no_hotkeys {
-                let mods = Modifiers::CONTROL
-                    | Modifiers::ALT
+                let mods = if cfg!(target_os = "macos") {
+                    Modifiers::SUPER
+                } else {
+                    Modifiers::CONTROL
+                } | Modifiers::ALT
                     | if shift {
                         Modifiers::SHIFT
                     } else {
@@ -477,6 +562,12 @@ fn main() {
                     (Code::KeyV, "V"),
                     (Code::KeyK, "K"),
                 ] {
+                    // Leave the macOS Dock shortcut alone.
+                    let mods = if cfg!(target_os = "macos") && key == Code::KeyD {
+                        mods | Modifiers::CONTROL
+                    } else {
+                        mods
+                    };
                     if app
                         .global_shortcut()
                         .register(Shortcut::new(Some(mods), key))
@@ -496,14 +587,12 @@ fn main() {
             .map_err(std::io::Error::other)?;
             let lock_app = app.handle().clone();
             let lock_actor = actor.clone();
-            if !win::watch_session(
-                main.hwnd()?.0 as isize,
+            if !platform::watch_session(
+                platform::owner(&main)?,
                 Arc::new(move || lock_actor.force_lock(&lock_app)),
             ) {
-                // No unattended unlocked profile when Windows cannot deliver session lock notifications.
-                return Err(
-                    std::io::Error::other("Windows session notifications unavailable").into(),
-                );
+                // No unattended unlocked profile when the OS cannot deliver session lock notifications.
+                return Err(std::io::Error::other("session notifications unavailable").into());
             }
             app.manage(actor);
             tray(app.handle())?;
@@ -554,6 +643,12 @@ fn main() {
                 }
             }
         }),
-        Err(error) => win::startup_error(&error.to_string()),
+        Err(error) => {
+            if cfg!(feature = "ci-smoke") {
+                eprintln!("Desktop initialization failed: {error}");
+                std::process::exit(1);
+            }
+            platform::startup_error(&error.to_string());
+        }
     }
 }

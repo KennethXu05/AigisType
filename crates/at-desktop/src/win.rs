@@ -32,6 +32,10 @@ use windows::Win32::{
 const CF_UNICODETEXT: u32 = 13;
 pub const MAX_SOURCE: usize = 2048;
 
+pub fn owner(window: &tauri::WebviewWindow) -> tauri::Result<isize> {
+    Ok(window.hwnd()?.0 as isize)
+}
+
 fn hwnd(raw: isize) -> HWND {
     HWND(raw as *mut _)
 }

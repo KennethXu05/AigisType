@@ -16,12 +16,13 @@ def files(folder):
             if file.is_file() and file.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE"))]
 
 
-def notices(loader):
-    sections = ["# AigisType desktop preview\n\nThird-party components and included notices.",
-                "\n## Microsoft WebView2Loader x64",
+def notices(loader, registry=None):
+    sections = ["# AigisType desktop preview\n\nThird-party components and included notices."]
+    if loader is not None:
+        sections.extend(["\n## Microsoft WebView2Loader x64",
                 "Copyright Microsoft Corporation. Distributed alongside the program per the "
                 "[WebView2 distribution guidance](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution).",
-                f"SHA-256 {hashlib.sha256(loader.read_bytes()).hexdigest()}"]
+                f"SHA-256 {hashlib.sha256(loader.read_bytes()).hexdigest()}"])
     with tarfile.open(ARCHIVE) as archive:
         upstream = archive.extractfile(f"PQMagic-{COMMIT}/LICENSE").read()
     sections.extend([f"\n## PQMagic {COMMIT}", upstream.decode("utf-8", errors="replace")])
@@ -30,7 +31,7 @@ def notices(loader):
         raise RuntimeError("libsodium license digest mismatch")
     sections.extend(["\n## libsodium 1.0.20", sodium.decode("utf-8")])
     sections.append("\n## Desktop Rust dependencies\n\nThis list covers cached packages from the locked build, including build tools.")
-    registry = ROOT / "build/cargo-home/registry/src"
+    registry = registry or ROOT / "build/cargo-home/registry/src"
     locked = tomllib.loads((DESKTOP / "Cargo.lock").read_text(encoding="utf-8"))
     for entry in locked["package"]:
         if "source" not in entry:

@@ -28,6 +28,7 @@ dependencies = [
  "aigis-native",
  "at-protocol",
  "at-store",
+ "cc",
  "serde",
  "tauri",
  "tauri-build",

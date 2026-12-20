@@ -1,4 +1,17 @@
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/macos/native.m");
+        cc::Build::new()
+            .file("src/macos/native.m")
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .compile("aigis_appkit");
+        for framework in ["Cocoa", "ApplicationServices", "CoreGraphics"] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
+        tauri_build::build();
+        return;
+    }
     println!("cargo:rerun-if-changed=icons/icon.ico");
     struct Scratch(std::path::PathBuf);
     impl Drop for Scratch {

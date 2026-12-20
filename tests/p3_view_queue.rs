@@ -10,6 +10,11 @@ use std::sync::{atomic::Ordering, mpsc, Arc};
 mod view {
     include!("../crates/at-desktop/src/view.rs");
 
+    pub fn button(gate: &Gate, keyboard: bool) -> Option<Ticket> {
+        gate.start(Source::ClipboardButton { keyboard })
+            .map(|s| s.0)
+    }
+
     pub fn request(gate: &Gate) -> Ticket {
         gate.start(Source::Selection { shift: false }).unwrap().0
     }
@@ -26,6 +31,7 @@ impl AppHandle {
     }
 }
 
+use win as platform;
 mod win {
     use std::cell::Cell;
     #[derive(Clone, Copy, PartialEq)]
@@ -47,7 +53,7 @@ mod win {
         HELD.get()
     }
     pub fn file_input_down(_: bool) -> bool {
-        unreachable!()
+        HELD.get()
     }
     pub enum SelectionError {
         Format,
@@ -150,5 +156,26 @@ fn queued_result_rechecks_input_focus_lock_and_request_before_display() {
             usize::from(scenario == "held"),
             "{scenario}"
         );
+    }
+}
+
+#[test]
+fn clipboard_button_requires_continuous_hold_and_visible_owner() {
+    for keyboard in [false, true] {
+        win::CHILD.set(1);
+        let gate = Arc::new(view::Gate::default());
+        win::HELD.set(true);
+        assert!(view::button(&gate, keyboard).is_none());
+        gate.unlocked.store(true, Ordering::Release);
+        win::HELD.set(false);
+        assert!(view::button(&gate, keyboard).is_none());
+        win::HELD.set(true);
+        let ticket = view::button(&gate, keyboard).unwrap();
+        assert!(gate.valid(ticket));
+        win::CHILD.set(2);
+        assert!(!gate.valid(ticket));
+        win::CHILD.set(1);
+        win::HELD.set(false);
+        assert!(!gate.valid(ticket));
     }
 }

@@ -7,10 +7,10 @@ type Contact = { id: string; sid: string; revision: number; label: string; alias
 type ContactRow = Contact & { waiting?: boolean; hint?: string }
 type Pair = { h: string; code: string; sid: string; fingerprint: string; state: string }
 type Preview = { kind: 'init' | 'response' | 'direct'; fingerprint: string | null }
-type Snapshot = { unlocked: boolean; exists: boolean; profile: string; identity: string | null; contacts: Contact[]; pending: Pair[]; shift: boolean; conflicts: string[]; no_hotkeys: boolean }
+type Snapshot = { unlocked: boolean; exists: boolean; profile: string; identity: string | null; contacts: Contact[]; pending: Pair[]; shift: boolean; conflicts: string[]; no_hotkeys: boolean; macos: boolean; accessibility: boolean }
 
 const desktop = getCurrentWebviewWindow()
-const initial: Snapshot = { unlocked: false, exists: true, profile: '', identity: null, contacts: [], pending: [], shift: false, conflicts: [], no_hotkeys: false }
+const initial: Snapshot = { unlocked: false, exists: true, profile: '', identity: null, contacts: [], pending: [], shift: false, conflicts: [], no_hotkeys: false, macos: false, accessibility: false }
 const state = ref<Snapshot>(initial)
 const status = ref('')
 const error = ref(false)
@@ -34,7 +34,9 @@ const modal = ref<HTMLDialogElement | null>(null)
 const confirmText = ref('')
 let confirmResolver: ((accepted: boolean) => void) | null = null
 
-const hotkey = (key: string) => 'Ctrl+Alt+' + (state.value.shift ? 'Shift+' : '') + key
+const hotkey = (key: string) => state.value.macos
+  ? (key === 'D' ? '⌃' : '') + '⌥' + (state.value.shift ? '⇧' : '') + '⌘' + key
+  : 'Ctrl+Alt+' + (state.value.shift ? 'Shift+' : '') + key
 const established = computed(() => state.value.contacts.filter(contact => contact.active))
 // Waiting rows are display-only. The backend only accepts actual send targets.
 const rows = computed<ContactRow[]>(() => {
@@ -186,10 +188,10 @@ async function revokeContact(contact: Contact) {
   })
 }
 
-async function startHold(keyboard = false) {
+async function startHold(keyboard = false, clipboard = false) {
   const serial = ++holdSerial
   try {
-    const id = await invoke<number | null>('begin_file_view', { keyboard })
+    const id = await invoke<number | null>('begin_file_view', { keyboard, clipboard })
     if (id === null) return
     if (serial !== holdSerial) await invoke('end_file_view', { id })
     else viewId = id
@@ -216,6 +218,8 @@ onMounted(async () => {
   void desktop.listen<Preview>('aigis-import', event => { preview.value = event.payload })
   void desktop.listen<string>('aigis-error', event => report(event.payload))
   window.addEventListener('blur', endHold)
+  window.addEventListener('focus', () => { if (state.value.macos) softRefresh() })
+  window.addEventListener('pointercancel', endHold)
   window.addEventListener('pointerup', endHold)
   window.addEventListener('keyup', event => { if (event.key === ' ') endHold() })
   await refresh().catch(report)
@@ -240,11 +244,11 @@ onMounted(async () => {
       </button>
     </header>
     <main>
-      <div v-if="state.conflicts.length" role="status" class="warning">被占用的快捷键：{{ state.conflicts.map(hotkey).join('、') }}。仍可使用窗口与托盘。</div>
+      <div v-if="state.conflicts.length" role="status" class="warning">被占用的快捷键：{{ state.conflicts.map(hotkey).join('、') }}。仍可通过窗口导入文件。</div>
       <div v-if="state.no_hotkeys" class="warning">此实例未注册全局快捷键，可通过文件导入查看。</div>
 
       <section v-if="!state.unlocked" class="unlock-card">
-        <p>{{ state.exists ? '解锁后恢复本机联系人，并继续查看已建立会话的历史密文。' : '为当前 Windows 用户创建本机身份和加密资料库。' }}</p>
+        <p>{{ state.exists ? '解锁后恢复本机联系人，并继续查看已建立会话的历史密文。' : state.macos ? '创建本机身份和加密资料库。主密钥保存在当前用户的钥匙串中。' : '为当前 Windows 用户创建本机身份和加密资料库。' }}</p>
         <button class="primary" :disabled="busy || !ready" @click="execute('unlock', { create: !state.exists }, () => note('资料库已解锁。'))">{{ state.exists ? '解锁' : '创建资料库' }}</button>
       </section>
 
@@ -255,6 +259,18 @@ onMounted(async () => {
           <button class="link" :disabled="busy" @click="stageFile">导入文件</button>
           <button v-if="invite" class="quiet" :disabled="busy" @click="execute('resend', { hid: invite, response: false }, () => note('原邀请已保存。'))">重存邀请</button>
         </div>
+        <section v-if="state.macos" class="mac-tools" aria-label="Mac 快捷操作">
+          <div v-if="!state.no_hotkeys && !state.accessibility" class="warning">
+            框选加密和查看需要辅助功能权限。请在系统设置的“隐私与安全性”中允许 AigisType。
+            <button class="link" :disabled="busy" @click="execute('request_accessibility')">请求授权</button>
+          </div>
+          <div class="row">
+            <button class="quiet" @pointerdown.left.prevent="startHold(false, true)" @pointerleave="endHold"
+              @keydown.space.prevent="!$event.repeat && startHold(true, true)" @keyup.space.prevent="endHold">按住查看剪贴板密文</button>
+            <small v-if="!state.no_hotkeys">复制后按住 {{ hotkey('V') }}</small>
+          </div>
+          <small v-if="!state.no_hotkeys">选人 {{ hotkey('K') }} · 框选加密 {{ hotkey('E') }} · 框选查看 {{ hotkey('D') }}</small>
+        </section>
         <details v-if="established.length" class="replacement">
           <summary>重新配对</summary>
           <label for="replacement">待替换会话</label>

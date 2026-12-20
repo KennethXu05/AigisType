@@ -1,4 +1,4 @@
-use crate::{engine::Actor, popup, win, win::SelectionError};
+use crate::{engine::Actor, platform, platform::SelectionError, popup};
 use at_protocol::wire;
 use std::{
     sync::{
@@ -18,12 +18,13 @@ pub enum Source {
     Selection { shift: bool },
     Clipboard { shift: bool },
     File { keyboard: bool },
+    ClipboardButton { keyboard: bool },
 }
 
 #[derive(Clone, Copy)]
 pub struct Ticket {
     pub id: u32,
-    focus: win::Focus,
+    focus: platform::Focus,
     source: Source,
     started: Instant,
 }
@@ -44,7 +45,7 @@ impl Gate {
         if !self.unlocked.load(Ordering::Acquire) {
             return None;
         }
-        let focus = win::focus()?;
+        let focus = platform::focus()?;
         let id = self
             .sequence
             .fetch_add(1, Ordering::Relaxed)
@@ -80,13 +81,15 @@ impl Gate {
 }
 
 fn valid_input(ticket: Ticket) -> bool {
-    if ticket.started.elapsed() >= VIEW_LIMIT || win::focus() != Some(ticket.focus) {
+    if ticket.started.elapsed() >= VIEW_LIMIT || platform::focus() != Some(ticket.focus) {
         return false;
     }
     match ticket.source {
-        Source::Selection { shift } => win::key_down(u16::from(b'D'), shift),
-        Source::Clipboard { shift } => win::key_down(u16::from(b'V'), shift),
-        Source::File { keyboard } => win::file_input_down(keyboard),
+        Source::Selection { shift } => platform::key_down(u16::from(b'D'), shift),
+        Source::Clipboard { shift } => platform::key_down(u16::from(b'V'), shift),
+        Source::File { keyboard } | Source::ClipboardButton { keyboard } => {
+            platform::file_input_down(keyboard)
+        }
     }
 }
 
@@ -168,12 +171,12 @@ pub fn begin(
     file_owner: Option<isize>,
 ) -> Option<u32> {
     let (ticket, old) = actor.gate.start(source)?;
-    if file_owner.is_some_and(|hwnd| ticket.focus.window != hwnd) {
-        end(app, &actor.gate, ticket.id);
-        return None;
-    }
     if let Some(old) = old {
         hide(app, &actor.gate, old);
+    }
+    if file_owner.is_some_and(|owner| ticket.focus.window != owner) {
+        end(app, &actor.gate, ticket.id);
+        return None;
     }
     let gate = actor.gate.clone();
     let monitor_app = app.clone();
@@ -222,11 +225,13 @@ pub fn begin(
                         );
                         error.hint(shift)
                     }),
-                Source::Clipboard { .. } => read_clipboard(&actor.gate, ticket)
-                    .and_then(|raw| wire::decode_text(&raw).map_err(|_| ()))
-                    .map_err(|_| {
-                        "剪贴板中没有格式正确的 AT2 密文。请重新复制整条密文。".to_owned()
-                    }),
+                Source::Clipboard { .. } | Source::ClipboardButton { .. } => {
+                    read_clipboard(&actor.gate, ticket)
+                        .and_then(|raw| wire::decode_text(&raw).map_err(|_| ()))
+                        .map_err(|_| {
+                            "剪贴板中没有格式正确的 AT2 密文。请重新复制整条密文。".to_owned()
+                        })
+                }
                 Source::File { .. } => unreachable!(),
             };
             if !actor.gate.valid(ticket) {
@@ -261,7 +266,7 @@ fn read_selection(gate: &Arc<Gate>, ticket: Ticket) -> Result<String, SelectionE
     if thread::Builder::new()
         .name("aigis-uia".into())
         .spawn(move || {
-            let result = win::selected_text(ticket.focus, || {
+            let result = platform::selected_text(ticket.focus, || {
                 if ticket.started.elapsed() >= SELECTION_LIMIT {
                     Err(SelectionError::Timeout)
                 } else if !uia.valid(ticket) {
@@ -293,7 +298,7 @@ fn read_clipboard(gate: &Gate, ticket: Ticket) -> Result<String, ()> {
     if !gate.valid(ticket) || gate.reading_clipboard.swap(true, Ordering::AcqRel) {
         return Err(());
     }
-    let result = win::clipboard_read();
+    let result = platform::clipboard_read();
     gate.reading_clipboard.store(false, Ordering::Release);
     result
 }

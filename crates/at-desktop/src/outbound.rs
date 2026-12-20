@@ -1,6 +1,6 @@
 use crate::{
     engine::{self, Actor, Result, SecretText},
-    pick, popup, win,
+    pick, platform, popup,
 };
 use at_store::Target;
 use std::{
@@ -64,7 +64,7 @@ impl Outbound {
     }
 }
 
-fn draft(actor: &Actor, focus: win::Focus) -> Result<SecretText> {
+fn draft(actor: &Actor, focus: platform::Focus) -> Result<SecretText> {
     let outbound = actor.outbound.clone();
     if outbound.reading.swap(true, Ordering::AcqRel) {
         return Err("选区仍在读取，请稍后重试".into());
@@ -76,11 +76,12 @@ fn draft(actor: &Actor, focus: win::Focus) -> Result<SecretText> {
     let spawned = std::thread::Builder::new()
         .name("aigis-draft".into())
         .spawn(move || {
-            let result = win::draft(focus, || {
+            let result = platform::draft(focus, || {
                 if started.elapsed() >= READ_TIMEOUT {
-                    Err(win::SelectionError::Timeout)
-                } else if !gate.unlocked.load(Ordering::Acquire) || win::focus() != Some(focus) {
-                    Err(win::SelectionError::FocusChanged)
+                    Err(platform::SelectionError::Timeout)
+                } else if !gate.unlocked.load(Ordering::Acquire) || platform::focus() != Some(focus)
+                {
+                    Err(platform::SelectionError::FocusChanged)
                 } else {
                     Ok(())
                 }
@@ -93,7 +94,7 @@ fn draft(actor: &Actor, focus: win::Focus) -> Result<SecretText> {
         outbound.reading.store(false, Ordering::Release);
         return Err("无法启动选区读取".into());
     }
-    use win::SelectionError::*;
+    use platform::SelectionError::*;
     match rx.recv_timeout(READ_TIMEOUT) {
         Ok(Ok(text)) if started.elapsed() < READ_TIMEOUT => Ok(text),
         Ok(Err(Empty | Multiple)) => Err("请在输入框中选中一段文字".into()),
@@ -109,20 +110,20 @@ fn draft(actor: &Actor, focus: win::Focus) -> Result<SecretText> {
 async fn encrypt(
     window: WebviewWindow,
     actor: Actor,
-    focus: win::Focus,
+    focus: platform::Focus,
     choice: Arc<Choice>,
 ) -> Result<String> {
-    let owner = window.hwnd().map_err(|_| "联系人窗口不可用")?.0 as isize;
+    let owner = platform::owner(&window).map_err(|_| "联系人窗口不可用")?;
     if focus.window == owner || choice.window.is_some_and(|w| w != focus.window) {
         actor.outbound.finish(&choice);
         return Err("窗口已变化，请重新选择收件人".into());
     }
-    let version = win::clipboard_version();
+    let version = platform::clipboard_version();
     let reader = actor.clone();
     let text = tauri::async_runtime::spawn_blocking(move || draft(&reader, focus))
         .await
         .map_err(|_| "选区读取失败")??;
-    if !actor.outbound.valid(&choice) || win::focus() != Some(focus) {
+    if !actor.outbound.valid(&choice) || platform::focus() != Some(focus) {
         return Err("选择已失效，请重试".into());
     }
     let file = if engine::choose_file(text.as_str())? {
@@ -139,7 +140,7 @@ async fn encrypt(
     let outbound = actor.outbound.clone();
     actor
         .request(move |engine| {
-            let valid = || outbound.valid(&chosen) && (save || win::focus() == Some(focus));
+            let valid = || outbound.valid(&chosen) && (save || platform::focus() == Some(focus));
             if !valid() {
                 return Err("选择已失效，请重试".into());
             }
@@ -158,7 +159,8 @@ pub fn start(app: &AppHandle, actor: &Actor) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    let Some(focus) = win::focus() else {
+    let Some(focus) = platform::focus() else {
+        popup::notice(app, "无法确认当前窗口，请重新框选".into());
         return;
     };
     let state = actor.outbound.clone();

@@ -1,5 +1,5 @@
 :root {
-  font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  font-family: -apple-system, "Segoe UI", "Microsoft YaHei UI", sans-serif;
   color: #152723;
   background: #f5f8f6;
   font-synthesis: none;
@@ -58,6 +58,9 @@ kbd { font: 11px/1.4 "Cascadia Mono", "Consolas", monospace; white-space: nowrap
 .status, .warning { margin-top: 13px; padding: 8px 11px; border-radius: 6px; font-size: 12px; background: #e5f3ec; border: 1px solid #d0e7d9; color: #2a5c48; }
 .warning, .status.failed { background: #fff0e8; border-color: #efd1be; color: #823c2a; }
 .warning { margin-top: 0; margin-bottom: 10px; }
+.mac-tools { display: grid; gap: 8px; margin: 12px 0; color: var(--muted); }
+.mac-tools .warning { margin-bottom: 0; }
+.mac-tools button { touch-action: none; -webkit-user-select: none; user-select: none; }
 .unlock-card { max-width: 460px; border-left: 3px solid #78a896; padding: 8px 18px 15px; background: #fff; border-radius: 0 8px 8px 0; }
 .unlock-card p { line-height: 1.7; color: var(--muted); margin: 5px 0 16px; }
 .section-head, .row, .card-title, .list-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
