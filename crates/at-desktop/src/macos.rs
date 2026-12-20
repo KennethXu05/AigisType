@@ -5,6 +5,9 @@ use std::{
 };
 
 pub mod popup;
+#[cfg(test)]
+#[path = "../../../tests/p43_macos.rs"]
+mod tests;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

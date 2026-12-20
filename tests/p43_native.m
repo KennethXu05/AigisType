@@ -5,8 +5,24 @@
 static int locked;
 static void onLock(void) { ++locked; }
 
-int main(void) {
+static int checkPreview(pid_t pid) {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:25];
+    while ([deadline timeIntervalSinceNow] > 0) {
+        NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+        if (app.isFinishedLaunching && !app.isTerminated &&
+            [app.bundleIdentifier isEqualToString:@"com.aigistype.preview"] &&
+            app.activationPolicy == NSApplicationActivationPolicyAccessory) {
+            puts("PASS unpacked preview launched with menu bar policy");
+            return 0;
+        }
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+    }
+    return 1;
+}
+
+int main(int argc, char *argv[]) {
     @autoreleasepool {
+        if (argc == 2) return checkPreview(atoi(argv[1]));
         [NSApplication sharedApplication];
         CFRange r = CFRangeMake(7, 5), got;
         id range = CFBridgingRelease(AXValueCreate(kAXValueCFRangeType, &r));

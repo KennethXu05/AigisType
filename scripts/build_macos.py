@@ -64,7 +64,7 @@ def package(folder):
     shutil.copyfile(ROOT / "docs/macOS-preview.md", resources / "README.md")
     run("codesign", "--force", "--sign", "-", "--timestamp=none", app)
     run("codesign", "--verify", "--strict", "--verbose=2", app)
-    run("lipo", "-verify_arch", "arm64", exe)
+    run("lipo", exe, "-verify_arch", "arm64")
     libraries = subprocess.check_output(["otool", "-L", exe], text=True).splitlines()[1:]
     require(libraries and all(line.strip().startswith(("/usr/lib/", "/System/Library/"))
                               for line in libraries), "unexpected external dylib")
@@ -81,6 +81,20 @@ def package(folder):
     restored = folder / "restored"
     run("ditto", "-x", "-k", archive, restored)
     run("codesign", "--verify", "--strict", restored / app.name)
+    # Exercise the exact extracted, ad-hoc signed binary without enabling ci-smoke.
+    binary = restored / app.name / "Contents/MacOS/AigisType"
+    with subprocess.Popen([binary, "--profile=PackagePreview", "--no-hotkeys"],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as child:
+        try:
+            run(OUT / "native-tests", str(child.pid))
+            require(child.poll() is None, "preview exited during launch")
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
     archive.replace(ARCHIVE)
     digest = sha(ARCHIVE)
     (OUT / "SHA256.txt").write_text(f"{digest}  {ARCHIVE.name}\n", encoding="ascii")
@@ -98,7 +112,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     os.environ.update(CARGO_TARGET_DIR=str(TARGET), AT_PQMAGIC_LIB_DIR=str(P4 / "native"),
                       MACOSX_DEPLOYMENT_TARGET="15.0")
-    run("clang", "-fobjc-arc", "-fblocks", "-Wall", "-Werror", "-Wno-deprecated-declarations",
+    run("clang", "-fobjc-arc", "-fblocks", "-Wall", "-Wextra", "-Werror", "-Wno-deprecated-declarations",
         "tests/p43_native.m", "-framework", "Cocoa", "-framework", "ApplicationServices",
         "-framework", "CoreGraphics", "-o", OUT / "native-tests")
     run(OUT / "native-tests")

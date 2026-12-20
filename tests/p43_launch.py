@@ -28,8 +28,10 @@ def scratch():
                 time.sleep(.2)
 
 
-def smoke(exe):
-    args = [exe.resolve(), "--profile=DesktopSmoke", "--shift-hotkeys"]
+def smoke(exe, shift=False):
+    args = [exe.resolve(), "--profile=DesktopSmoke"]
+    if shift:
+        args.append("--shift-hotkeys")
     if os.name == "nt":
         args.append("--no-hotkeys")
     with scratch() as folder:
@@ -47,3 +49,5 @@ def smoke(exe):
 
 if __name__ == "__main__":
     smoke(Path(sys.argv[1]))
+    if sys.platform == "darwin":
+        smoke(Path(sys.argv[1]), shift=True)

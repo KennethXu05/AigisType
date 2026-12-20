@@ -189,6 +189,7 @@ bool at_write(const uint8_t *data, size_t len, uint32_t expected) {
 @implementation ATBody
 - (BOOL)isFlipped { return YES; }
 - (void)drawRect:(NSRect)dirty {
+    (void)dirty;
     [self.text drawWithRect:self.bounds options:NSStringDrawingUsesLineFragmentOrigin
         attributes:@{NSFontAttributeName: [NSFont systemFontOfSize:16],
                      NSForegroundColorAttributeName: NSColor.labelColor}];
@@ -286,10 +287,10 @@ bool at_watch(intptr_t window, void (*lock)(void)) {
     NSNotificationCenter *local = NSNotificationCenter.defaultCenter;
     NSOperationQueue *queue = NSOperationQueue.mainQueue;
     [local addObserverForName:NSWindowDidBecomeKeyNotification object:main queue:queue
-                   usingBlock:^(NSNotification *note){ atomic_store(&mainKey, true); }];
+                   usingBlock:^(NSNotification *note){ (void)note; atomic_store(&mainKey, true); }];
     [local addObserverForName:NSWindowDidResignKeyNotification object:main queue:queue
-                   usingBlock:^(NSNotification *note){ atomic_store(&mainKey, false); }];
-    void (^secure)(NSNotification *) = ^(NSNotification *note){ at_hide(); lock(); };
+                   usingBlock:^(NSNotification *note){ (void)note; atomic_store(&mainKey, false); }];
+    void (^secure)(NSNotification *) = ^(NSNotification *note){ (void)note; at_hide(); lock(); };
     NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
     for (NSString *name in @[NSWorkspaceSessionDidResignActiveNotification,
                               NSWorkspaceWillSleepNotification, NSWorkspaceScreensDidSleepNotification,
