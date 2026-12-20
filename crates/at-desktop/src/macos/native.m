@@ -46,7 +46,7 @@ static bool capture(ATFocus *out, id __autoreleasing *selected) {
         return out->window != 0;
     }
     *out = (ATFocus){pid, 0, pid};
-    if (!at_trusted(false)) return true; // Explicit V can still bind to the foreground app.
+    if (!at_trusted(false)) return true; // No external reveal with only a PID.
     AXUIElementRef app = AXUIElementCreateApplication(pid);
     if (!app) return false;
     AXUIElementSetMessagingTimeout(app, 0.06f);
@@ -297,6 +297,11 @@ bool at_watch(intptr_t window, void (*lock)(void)) {
                               NSWorkspaceWillPowerOffNotification]) {
         if (![workspace addObserverForName:name object:nil queue:queue usingBlock:secure]) return false;
     }
+    [workspace addObserverForName:NSWorkspaceDidActivateApplicationNotification object:nil queue:queue
+                        usingBlock:^(NSNotification *note){
+        (void)note;
+        if (panel.visible && body.text.length) at_hide();
+    }];
     return [NSDistributedNotificationCenter.defaultCenter
         addObserverForName:@"com.apple.screenIsLocked" object:nil queue:queue usingBlock:secure] != nil;
 }

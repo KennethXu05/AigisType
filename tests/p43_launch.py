@@ -1,6 +1,8 @@
 """Run only the ci-smoke desktop binary, with new synthetic profiles."""
 from pathlib import Path
 import os
+import json
+import platform
 import subprocess
 import sys
 import tempfile
@@ -35,6 +37,10 @@ def smoke(exe, shift=False):
     if os.name == "nt":
         args.append("--no-hotkeys")
     with scratch() as folder:
+        if sys.platform == "darwin":
+            sys.path.insert(0, str(ROOT / "scripts"))
+            from macos_update import fixture
+            fixture(Path(folder), exe, platform.machine())
         result = subprocess.run(args, env=dict(os.environ, AT_SMOKE_DIR=folder),
                                 capture_output=True, timeout=60)
         if result.returncode or PASS not in result.stdout:
@@ -45,6 +51,17 @@ def smoke(exe, shift=False):
         if not all((Path(folder) / p / "profile.sqlite").is_file() for p in ("fresh", "fresh/peer")):
             raise RuntimeError("missing independent profiles")
     print(PASS.decode("ascii"))
+    if sys.platform == "darwin":
+        assert b"PASS signed updater:" in result.stdout
+        print("PASS signed updater: offline, unchanged, downgrade, channel, architecture, signature, version, cancel and install")
+        print("PASS profile checkpoint, restore, repeat unlock and no overwrite", "Shift" if shift else "default")
+        for line in result.stdout.splitlines():
+            if line.startswith((b"OPEN_US ",b"DECRYPT_US ")):
+                label, values = line.split(b" ", 1)
+                timings = json.loads(values)
+                assert len(timings) == 30 and all(isinstance(v,int) and v >= 0 for v in timings)
+                if not shift:
+                    (ROOT / "build/p4/desktop" / (label.decode() + ".json")).write_bytes(values)
 
 
 if __name__ == "__main__":

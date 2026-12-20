@@ -9,7 +9,7 @@ runs:
   steps:
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: at2-${{ runner.os }}-${{ github.run_attempt }}-${{ inputs.phase }}
+        name: at2-${{ env.AT2_PAIR }}-${{ runner.os }}-${{ github.run_attempt }}-${{ inputs.phase }}
         path: build/p4/exchange/${{ inputs.phase }}.bin
         if-no-files-found: error
         retention-days: 1

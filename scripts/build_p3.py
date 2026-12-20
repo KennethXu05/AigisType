@@ -1,5 +1,6 @@
 """Build and package the locked Windows desktop preview with project-local tools."""
 import argparse
+import json
 from pathlib import Path
 import shutil
 import zipfile
@@ -51,7 +52,8 @@ def build(deps_only=False, selection_check=False):
     run([cargo, "clippy", "--release", "--locked", "--offline", "--all-targets", "--", "-D", "warnings"], env)
     run([cargo, "test", "--release", "--locked", "--offline"], env)
     run([cargo, "build", "--release", "--locked", "--offline"], env)
-    folder = BUILD / "p35-1"
+    version = json.loads((DESKTOP / "tauri.conf.json").read_text("utf8"))["version"]
+    folder = ROOT / "build/p4" / f"windows-{version}"
     output = folder / "portable"
     output.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(TARGET / "release/aigis-type.exe", output / "AigisType.exe")
@@ -59,8 +61,7 @@ def build(deps_only=False, selection_check=False):
     (output / SODIUM.name).write_bytes(sodium)
     shutil.copyfile(ROOT / "docs/p35-quickstart.md", output / "QQ试用步骤.md")
     (output / "THIRD-PARTY.md").write_text(notices(output / "WebView2Loader.dll"), encoding="utf-8")
-    suffix = "-P35-1-preview"
-    dest = folder / f"AigisType-v0.3{suffix}-Windows-x64-portable.zip"
+    dest = folder / f"AigisType-v{version}-preview-Windows-x64-portable.zip"
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for file in sorted(output.iterdir()):
             if file.is_file() and file.name in ("AigisType.exe", "libsodium.dll", "WebView2Loader.dll", "QQ试用步骤.md", "THIRD-PARTY.md"):

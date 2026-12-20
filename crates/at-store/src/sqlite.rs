@@ -63,6 +63,9 @@ macro_rules! exports {
 
 exports! {
     open: sqlite3_open_v2 => unsafe extern "C" fn(*const c_char, *mut Handle, c_int, *const c_char) -> c_int,
+    backup_init: sqlite3_backup_init => unsafe extern "C" fn(Handle, *const c_char, Handle, *const c_char) -> Handle,
+    backup_step: sqlite3_backup_step => unsafe extern "C" fn(Handle, c_int) -> c_int,
+    backup_finish: sqlite3_backup_finish => unsafe extern "C" fn(Handle) -> c_int,
     close: sqlite3_close_v2 => unsafe extern "C" fn(Handle) -> c_int,
     prepare: sqlite3_prepare_v2 => unsafe extern "C" fn(Handle, *const c_char, c_int, *mut Handle, *mut *const c_char) -> c_int,
     finalize: sqlite3_finalize => unsafe extern "C" fn(Handle) -> c_int,
@@ -154,6 +157,24 @@ impl Db {
         // SAFETY: live handle dedicated to this owner.
         check(unsafe { (sqlite.timeout)(db.handle.as_ptr(), 1500) })?;
         Ok(db)
+    }
+
+    pub(crate) fn snapshot_into(&self, dst: &Db) -> Result<(), Error> {
+        let main = c"main".as_ptr();
+        // SAFETY: different, live connections. No statement uses dst before finish.
+        unsafe {
+            let copy =
+                (self.sqlite.backup_init)(dst.handle.as_ptr(), main, self.handle.as_ptr(), main);
+            if copy.is_null() {
+                return Err(Error::Unavailable);
+            }
+            let result = (self.sqlite.backup_step)(copy, -1);
+            check((self.sqlite.backup_finish)(copy))?;
+            if result != SQLITE_DONE {
+                return Err(Error::Sql(result));
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn prepare<'a>(&'a self, sql: &CStr) -> Result<Stmt<'a>, Error> {

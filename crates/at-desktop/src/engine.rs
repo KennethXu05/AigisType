@@ -234,7 +234,11 @@ fn pp(error: at_store::Error) -> String {
     match error {
         Error::Locked => "请先解锁，再重新操作。",
         Error::Exists => "已有资料库，请解锁。",
-        Error::Protection | Error::Format => "无法验证资料库，请保留原文件并检查资料目录。",
+        #[cfg(target_os = "macos")]
+        Error::Protection => "钥匙串无法解锁。请核对当前用户及访问权限，保留原资料库后重试。",
+        #[cfg(windows)]
+        Error::Protection => "无法解锁资料库，请检查 Windows 用户和原文件。",
+        Error::Format => "无法验证资料库，请保留原文件并检查资料目录。",
         Error::Conflict => "资料或会话已变化，请重新选择。若有同资料的其他实例，请锁定后重新解锁。",
         Error::InvalidContact => "联系人不存在，或备注、分组格式不正确。",
         Error::Protocol(at_protocol::Error::Unknown) => "未找到匹配会话，或配对已过期。",
@@ -351,6 +355,8 @@ impl Engine {
         self.outbound.reset(None);
         self.gate.unlocked.store(false, Ordering::Release);
         view::clear_all(&self.app, &self.gate);
+        #[cfg(target_os = "macos")]
+        let _ = self.app.run_on_main_thread(crate::popup::hide);
         self.profile.lock();
         self.last_used = None;
         self.prepared = None;
@@ -362,6 +368,44 @@ impl Engine {
         changed(&self.app);
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn restore(&mut self, path: PathBuf, epoch: u32) -> Result<()> {
+        let destination = self.data.join("profile.sqlite");
+        if self.gate.unlocked.load(Ordering::Acquire) || destination.exists() {
+            return Err("仅可在空白资料库中恢复，不会覆盖现有身份。".into());
+        }
+        let mut source = Profile::existing(&path).map_err(pp)?;
+        source.unlock().map_err(pp)?;
+        if self.gate.lock_epoch.load(Ordering::Acquire) != epoch {
+            return Err("已锁定，恢复取消。".into());
+        }
+        source.backup_verified(&destination).map_err(pp)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn checkpoint_upgrade(&self, create: bool) -> Result<()> {
+        // The original database remains in place. Keep a verified checkpoint before
+        // allowing any writes from a new desktop version, once per profile.
+        let version = env!("CARGO_PKG_VERSION");
+        let marker = self.data.join(format!("opened-{version}"));
+        if marker.is_file() {
+            return Ok(());
+        }
+        let backup = self.data.join(format!("before-{version}.sqlite"));
+        if !create {
+            if backup.exists() {
+                let mut saved = Profile::existing(&backup).map_err(pp)?;
+                saved.unlock().map_err(pp)?;
+                if saved.identity().map_err(pp)? != self.profile.identity().map_err(pp)? {
+                    return Err("已有的升级备份与本机身份不匹配。".into());
+                }
+            } else {
+                self.profile.backup_verified(&backup).map_err(pp)?;
+            }
+        }
+        save(&marker, version.as_bytes()).map_err(|_| "无法保存资料库版本标记。".to_owned())
+    }
+
     pub fn unlock(&mut self, create: bool, requested_epoch: u32) -> Result<()> {
         if self.gate.lock_epoch.load(Ordering::Acquire) != requested_epoch {
             return Err("窗口已锁定，请重新解锁。".into());
@@ -370,6 +414,11 @@ impl Engine {
             self.profile = Profile::create(&self.data.join("profile.sqlite")).map_err(pp)?;
         } else {
             self.profile.unlock().map_err(pp)?;
+        }
+        #[cfg(target_os = "macos")]
+        if let Err(error) = self.checkpoint_upgrade(create) {
+            self.profile.lock();
+            return Err(error);
         }
         self.gate.unlocked.store(true, Ordering::Release);
         if self.gate.lock_epoch.load(Ordering::Acquire) != requested_epoch {

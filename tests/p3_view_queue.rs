@@ -39,6 +39,11 @@ mod win {
         pub window: isize,
         pub child: isize,
     }
+    impl Focus {
+        pub fn stable(self) -> bool {
+            self.child != 0
+        }
+    }
     thread_local! {
         pub static CHILD: Cell<isize> = const { Cell::new(1) };
         pub static HELD: Cell<bool> = const { Cell::new(true) };

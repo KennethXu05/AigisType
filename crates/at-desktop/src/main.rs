@@ -8,6 +8,8 @@ mod metrics;
 mod outbound;
 #[cfg(windows)]
 mod popup;
+#[cfg(target_os = "macos")]
+mod updates;
 mod view;
 #[cfg(windows)]
 mod win;
@@ -287,6 +289,39 @@ fn hide_main(window: &WebviewWindow) -> tauri::Result<()> {
 }
 
 #[tauri::command]
+async fn restore_backup(window: WebviewWindow, actor: State<'_, Actor>) -> Result<()> {
+    from_main(&window)?;
+    #[cfg(windows)]
+    {
+        let _ = actor;
+        Err("此入口仅用于 Mac 资料库。".into())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let epoch = actor
+            .gate
+            .lock_epoch
+            .load(std::sync::atomic::Ordering::Acquire);
+        let path = tauri::async_runtime::spawn_blocking(move || {
+            window
+                .dialog()
+                .file()
+                .set_parent(&window)
+                .add_filter("AigisType 本机加密备份", &["sqlite"])
+                .blocking_pick_file()
+        })
+        .await
+        .map_err(|_| "无法打开选择窗口。")?
+        .ok_or("已取消恢复。")?
+        .into_path()
+        .map_err(|_| "仅允许本机文件。")?;
+        actor
+            .request(move |engine| engine.restore(path, epoch))
+            .await
+    }
+}
+
+#[tauri::command]
 fn request_accessibility(window: WebviewWindow) -> Result<()> {
     from_main(&window)?;
     #[cfg(target_os = "macos")]
@@ -337,6 +372,11 @@ fn window_ready(window: WebviewWindow) -> Result<()> {
         let app = window.app_handle().clone();
         let actor = app.state::<Actor>().inner().clone();
         tauri::async_runtime::spawn(async move {
+            #[cfg(target_os = "macos")]
+            {
+                updates::smoke::run(&app).await;
+                engine::smoke::measure_open(&app).await;
+            }
             if let Err(err) = actor.request(engine::smoke::run).await {
                 eprintln!("Desktop smoke failed: {err}");
                 app.exit(1);
@@ -381,6 +421,11 @@ fn shortcut_handler(
             .unlocked
             .load(std::sync::atomic::Ordering::Acquire)
         {
+            #[cfg(target_os = "macos")]
+            if !platform::focus().is_some_and(platform::Focus::stable) {
+                popup::notice(app, "无法确认焦点，请在联系人窗口按住查看剪贴板密文".into());
+                return;
+            }
             view::begin(app, &actor, source, None);
         } else {
             show_main(app, true);
@@ -404,6 +449,11 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     let contacts = MenuItem::with_id(app, "contacts", "联系人与导入", true, None::<&str>)?;
     let lock = MenuItem::with_id(app, "lock", "立即锁定", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "锁定并退出", true, None::<&str>)?;
+    #[cfg(target_os = "macos")]
+    let update = MenuItem::with_id(app, "update", "检查更新…", true, None::<&str>)?;
+    #[cfg(target_os = "macos")]
+    let menu = Menu::with_items(app, &[&contacts, &lock, &update, &quit])?;
+    #[cfg(windows)]
     let menu = Menu::with_items(app, &[&contacts, &lock, &quit])?;
     let mut builder = TrayIconBuilder::with_id("aigis-tray")
         .menu(&menu)
@@ -430,6 +480,8 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
                     actor.force_lock(app);
                 }
             }
+            #[cfg(target_os = "macos")]
+            "update" => updates::start(app),
             "quit" => {
                 if let Some(actor) = app.try_state::<Actor>() {
                     actor.force_lock(app);
@@ -451,10 +503,22 @@ fn local(url: &tauri::Url) -> bool {
 }
 
 fn main() {
+    #[cfg(feature = "ci-smoke")]
+    std::panic::set_hook(Box::new(|info| {
+        if let Some(location) = info.location() {
+            eprintln!(
+                "Desktop smoke failed: {} line {}",
+                location.file(),
+                location.line()
+            );
+        }
+        std::process::exit(1);
+    }));
     let started = std::time::Instant::now();
     let mut profile = String::from("default");
     let mut shift = cfg!(feature = "local-diagnostics");
     let mut no_hotkeys = false;
+    let mut hidden = false;
     for arg in std::env::args().skip(1) {
         if let Some(name) = arg.strip_prefix("--profile=") {
             if !name.is_empty()
@@ -469,6 +533,8 @@ fn main() {
             }
         } else if arg == "--shift-hotkeys" {
             shift = true;
+        } else if arg == "--start-hidden" {
+            hidden = true;
         } else if arg == "--no-hotkeys" {
             no_hotkeys = true;
         } else {
@@ -518,10 +584,15 @@ fn main() {
             end_file_view,
             window_ready,
             request_accessibility,
+            restore_backup,
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             std::fs::create_dir_all(&root)?;
             let label = if profile == "default" {
                 "AigisType".to_owned()
@@ -535,7 +606,7 @@ fn main() {
                 .inner_size(512.0, 650.0)
                 .min_inner_size(410.0, 440.0)
                 .center()
-                .visible(!cfg!(all(windows, feature = "ci-smoke")))
+                .visible(!hidden && !cfg!(all(windows, feature = "ci-smoke")))
                 .devtools(false)
                 .on_navigation(local);
             #[cfg(windows)]

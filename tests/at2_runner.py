@@ -44,7 +44,7 @@ def worker(folder, executable):
             for phase in PHASES:
                 validate(phase, outgoing)
                 post(folder / (phase + ".bin"), outgoing)
-                incoming = wait(folder, phase + ".in")
+                incoming = wait(folder, phase + ".in", 1320 if phase == "invite" else 600)
                 try:
                     outgoing = session.send(incoming)
                 except StopIteration:
@@ -83,8 +83,11 @@ def exchange(phase):
     # Only the foreground step receives a read-only token. Scope downloads to this
     # workflow run AND attempt. Never execute, unpack or follow a path from a peer.
     other = {"Windows": "macOS", "macOS": "Windows"}[os.environ["RUNNER_OS"]]
-    name = f"at2-{other}-{os.environ['GITHUB_RUN_ATTEMPT']}-{phase}"
-    deadline = time.monotonic() + 480
+    pair = os.environ["AT2_PAIR"]
+    if pair not in ("arm64", "x86_64"):
+        raise ValueError("unknown exchange pair")
+    name = f"at2-{pair}-{other}-{os.environ['GITHUB_RUN_ATTEMPT']}-{phase}"
+    deadline = time.monotonic() + (1200 if phase == "invite" else 480)
     while time.monotonic() < deadline:
         with tempfile.TemporaryDirectory(dir=OUT) as temp:
             result = subprocess.run(["gh", "run", "download", os.environ["GITHUB_RUN_ID"],

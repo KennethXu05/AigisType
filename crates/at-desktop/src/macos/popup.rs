@@ -27,8 +27,20 @@ pub fn initialize() -> std::io::Result<()> {
 }
 
 pub fn notice(app: &tauri::AppHandle, message: String) {
+    let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        show(Content::new(&message, ""));
+        use tauri::Manager;
+        if handle
+            .try_state::<crate::engine::Actor>()
+            .is_some_and(|actor| {
+                actor
+                    .gate
+                    .unlocked
+                    .load(std::sync::atomic::Ordering::Acquire)
+            })
+        {
+            show(Content::new(&message, ""));
+        }
     });
 }
 

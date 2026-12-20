@@ -434,3 +434,47 @@ fn contact_lookup_distinguishes_duplicate_names_and_short_suffixes() {
     assert!(carol_record.display_name.starts_with("联系人 · "));
     assert!(!carol_record.settings.pinned);
 }
+
+#[test]
+fn verified_snapshot_preserves_live_wal_contacts_and_history_without_overwrite() {
+    let dir = Directory::new();
+    let source = dir.db("source");
+    let mut a = Profile::create(&source).unwrap();
+    let mut b = Profile::create(&dir.db("peer")).unwrap();
+    let (_, sid, _) = stage(&mut a, &mut b, NEW, NEW);
+    let (sent, reply) = activate_both(&mut a, &mut b, sid);
+    let theirs = b.identity().unwrap().0;
+    a.edit_contact(
+        theirs,
+        ContactSettings {
+            alias: "Bob".into(),
+            pinned: true,
+            groups: vec!["测试".into()],
+        },
+    )
+    .unwrap();
+    let destination = dir.db("checkpoint.sqlite");
+    a.backup_verified(&destination).unwrap();
+    let bytes = fs::read(&destination).unwrap();
+    assert_eq!(a.backup_verified(&destination), Err(Error::Exists));
+    assert_eq!(fs::read(&destination).unwrap(), bytes);
+    let mut copy = Profile::existing(&destination).unwrap();
+    copy.unlock().unwrap();
+    assert_eq!(a.identity(), copy.identity());
+    assert_eq!(a.target(sid), copy.target(sid));
+    let contact = copy.contacts("", None).unwrap().remove(0);
+    assert!(contact.settings.pinned && contact.settings.alias == "Bob");
+    assert_eq!(contact.settings.groups, ["测试"]);
+    assert!(copy.open_direct(&sent, || true).unwrap().own);
+    assert_eq!(
+        copy.open_direct(&reply, || true).unwrap().text(),
+        "好的，Alice 👋"
+    );
+    let broken = dir.db("broken");
+    fs::write(&broken, &bytes[..80]).unwrap();
+    assert!(Profile::existing(&broken).unwrap().unlock().is_err());
+    assert!(a.identity().is_ok());
+    a.lock();
+    assert_eq!(a.backup_verified(&dir.db("locked")), Err(Error::Locked));
+    assert!(!dir.db("locked").exists());
+}

@@ -49,10 +49,33 @@ impl Vault {
             }
             Err(_) => return Err(Error::Path),
         }
+        let result = Self::initialize(path, identity);
+        if result.is_err() {
+            // Only the fresh file reserved by create_new is ours.
+            let _ = std::fs::remove_file(path);
+        }
+        result
+    }
+
+    fn initialize(path: &Path, identity: &SecretBytes) -> Result<Self, Error> {
         let master = SecretBytes::random(32)?;
         let wrapped = protect_current_user(master.as_bytes()).map_err(|_| Error::Protection)?;
-        let keys = Crypto::new()?.local_keys(&master)?;
-        drop(master);
+        let result = Self::commit_new(path, identity, &master, &wrapped);
+        #[cfg(target_os = "macos")]
+        if result.is_err() {
+            at_platform::protection::discard_uncommitted(&wrapped)
+                .map_err(|_| Error::Protection)?;
+        }
+        result
+    }
+
+    fn commit_new(
+        path: &Path,
+        identity: &SecretBytes,
+        master: &SecretBytes,
+        wrapped: &[u8],
+    ) -> Result<Self, Error> {
+        let keys = Crypto::new()?.local_keys(master)?;
         let db = Db::open(path)?;
         configure(&db)?;
         let mut mode = db.prepare(c"PRAGMA journal_mode=WAL")?;
@@ -70,7 +93,7 @@ impl Vault {
             vault.db.run(RECORDS)?;
             vault.db.run(SCOPES)?;
             let mut insert = vault.db.prepare(c"INSERT INTO header VALUES (1,1,1,?1)")?;
-            insert.bind_blob(1, &wrapped)?;
+            insert.bind_blob(1, wrapped)?;
             insert.done()?;
             vault.insert(
                 vault.address(IDENTITY, b"identity", None)?,
@@ -114,6 +137,17 @@ impl Vault {
             keys,
             generation,
         })
+    }
+
+    pub(crate) fn snapshot_into(&self, path: &Path) -> Result<(), Error> {
+        let dst = Db::open(path)?;
+        configure(&dst)?;
+        self.db.transaction(false, || {
+            self.current()?;
+            self.db.snapshot_into(&dst)
+        })?;
+        expect_one_text(&dst, c"PRAGMA journal_mode=WAL", "wal")?;
+        Ok(())
     }
 
     pub(crate) fn current(&self) -> Result<(), Error> {

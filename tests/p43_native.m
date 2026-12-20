@@ -15,7 +15,7 @@ static int checkPreview(pid_t pid) {
             puts("PASS unpacked preview launched with menu bar policy");
             return 0;
         }
-        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
     }
     return 1;
 }
@@ -55,6 +55,14 @@ int main(int argc, char *argv[]) {
         assert(at_show((const uint8_t *)"notice", 6, NULL, 0));
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:2.4]];
         assert(!panel.visible && !heading.stringValue.length);
+        assert(at_show((const uint8_t *)"test", 4, bytes, n));
+        [NSWorkspace.sharedWorkspace.notificationCenter
+            postNotificationName:NSWorkspaceDidActivateApplicationNotification object:nil];
+        assert(!panel.visible && !body.text);
+        assert(at_show((const uint8_t *)"test", 4, bytes, n));
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:15.6]];
+        assert(!panel.visible && !body.text && !heading.stringValue.length);
+        puts("PASS AppKit focus loss and 15-second reveal expiry");
         puts("PASS AppKit single ranges, UTF-8, private pasteboard, non-key panel, lock and notice expiry");
     }
     return 0;

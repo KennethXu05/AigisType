@@ -17,6 +17,14 @@ pub struct Focus {
     pid: isize,
 }
 
+impl Focus {
+    // The foreground process alone cannot distinguish two windows of the same app.
+    pub fn stable(self) -> bool {
+        self.window != 0
+            && (self.pid == std::process::id() as isize || (self.window < 0 && self.element < 0))
+    }
+}
+
 unsafe extern "C" {
     fn at_focus(out: *mut Focus) -> bool;
     fn at_trusted(prompt: bool) -> bool;

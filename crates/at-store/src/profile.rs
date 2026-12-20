@@ -187,6 +187,51 @@ impl Profile {
         Ok((state.peer.identity(), state.created))
     }
 
+    /// Make a coherent encrypted snapshot, including committed WAL frames. Authentication
+    /// is checked against the current system account before publishing without replacement.
+    pub fn backup_verified(&self, destination: &Path) -> Result<(), Error> {
+        use std::fs;
+        let original = self.identity()?;
+        let parent = destination.parent().ok_or(Error::Path)?;
+        let name = format!(".snapshot-{}", hex(&aigis_native::random::<16>()?));
+        let scratch = parent.join(name);
+        let mut options = fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        drop(options.open(&scratch).map_err(|_| Error::Path)?);
+        let result = (|| {
+            self.state()?.vault.snapshot_into(&scratch)?;
+            let mut copy = Profile::existing(&scratch)?;
+            copy.unlock()?;
+            if copy.identity()? != original {
+                return Err(Error::Conflict);
+            }
+            copy.lock();
+            self.state()?;
+            if sidecars(&scratch).any(|p| p.exists()) || sidecars(destination).any(|p| p.exists()) {
+                return Err(Error::Conflict);
+            }
+            fs::File::options()
+                .write(true)
+                .open(&scratch)
+                .and_then(|f| f.sync_all())
+                .map_err(|_| Error::Path)?;
+            fs::hard_link(&scratch, destination).map_err(|e| match e.kind() {
+                io::ErrorKind::AlreadyExists => Error::Exists,
+                _ => Error::Path,
+            })
+        })();
+        let _ = fs::remove_file(&scratch);
+        for file in sidecars(&scratch) {
+            let _ = fs::remove_file(file);
+        }
+        result
+    }
+
     pub fn next_expiry(&self) -> Option<Instant> {
         self.unlocked
             .as_ref()
@@ -742,6 +787,14 @@ fn now() -> Result<u64, Error> {
         .duration_since(UNIX_EPOCH)
         .map_err(|_| Error::Unavailable)?
         .as_secs())
+}
+
+fn sidecars(path: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    ["-shm", "-wal", "-journal"].into_iter().map(|suffix| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        PathBuf::from(name)
+    })
 }
 
 fn hex(bytes: &[u8]) -> String {

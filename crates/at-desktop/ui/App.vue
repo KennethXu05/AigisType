@@ -166,6 +166,10 @@ function confirmPair(pair: Pair, same: boolean) {
     note(same ? '已记录本机核对。首条有效正文会完成密钥确认。' : '已取消配对。')
   })
 }
+async function restoreBackup() {
+  if (!await ask('仅选择来自当前 Mac 用户、仍有原钥匙串项目的备份。旧备份可能恢复已经撤销的会话，恢复后请重新核对联系人。')) return
+  await execute('restore_backup', undefined, () => note('本机备份已验证并恢复，请解锁。'))
+}
 function prepareEdit(contact: Contact) {
   edit.value = contact
   void nextTick(() => document.getElementById('contact-alias')?.focus())
@@ -250,6 +254,8 @@ onMounted(async () => {
       <section v-if="!state.unlocked" class="unlock-card">
         <p>{{ state.exists ? '解锁后恢复本机联系人，并继续查看已建立会话的历史密文。' : state.macos ? '创建本机身份和加密资料库。主密钥保存在当前用户的钥匙串中。' : '为当前 Windows 用户创建本机身份和加密资料库。' }}</p>
         <button class="primary" :disabled="busy || !ready" @click="execute('unlock', { create: !state.exists }, () => note('资料库已解锁。'))">{{ state.exists ? '解锁' : '创建资料库' }}</button>
+        <button v-if="state.macos && !state.exists" class="link" :disabled="busy"
+          @click="restoreBackup">从本机加密备份恢复</button>
       </section>
 
       <section v-else class="contacts">

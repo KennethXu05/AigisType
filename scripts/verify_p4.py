@@ -56,7 +56,9 @@ def pqmagic(work):
         cmake = src / "CMakeLists.txt"
         original = cmake.read_bytes()
         require(original.count(b"-Wa,--noexecstack") == 1, "unexpected Darwin build flags")
-        cmake.write_bytes(original.replace(b"-Wa,--noexecstack", b""))
+        for option in (b"-Wa,--noexecstack", b"-march=native", b"-mtune=native"):
+            original = original.replace(option, b"")
+        cmake.write_bytes(original)
     dest = work / "pq"
     flags = dict(BASE, ENABLE_TEST="OFF", ENABLE_KAT="OFF")
     run("cmake", "-S", src, "-B", dest, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",

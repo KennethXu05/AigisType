@@ -46,6 +46,10 @@ impl Gate {
             return None;
         }
         let focus = platform::focus()?;
+        #[cfg(target_os = "macos")]
+        if !focus.stable() {
+            return None;
+        }
         let id = self
             .sequence
             .fetch_add(1, Ordering::Relaxed)
@@ -81,16 +85,17 @@ impl Gate {
 }
 
 fn valid_input(ticket: Ticket) -> bool {
-    if ticket.started.elapsed() >= VIEW_LIMIT || platform::focus() != Some(ticket.focus) {
+    if ticket.started.elapsed() >= VIEW_LIMIT {
         return false;
     }
-    match ticket.source {
+    let held = match ticket.source {
         Source::Selection { shift } => platform::key_down(u16::from(b'D'), shift),
         Source::Clipboard { shift } => platform::key_down(u16::from(b'V'), shift),
         Source::File { keyboard } | Source::ClipboardButton { keyboard } => {
             platform::file_input_down(keyboard)
         }
-    }
+    };
+    held && platform::focus() == Some(ticket.focus) && ticket.started.elapsed() < VIEW_LIMIT
 }
 
 fn hide(app: &AppHandle, gate: &Arc<Gate>, id: u32) {

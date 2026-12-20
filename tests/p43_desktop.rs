@@ -25,6 +25,56 @@ fn exchange(a: &mut Engine, b: &mut Engine, sid: SessionId, file: &str) -> Resul
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+pub async fn measure_open(app: &AppHandle) {
+    use tauri::Manager;
+    let mut values = Vec::new();
+    for _ in 0..30 {
+        let (tx, rx) = mpsc::channel();
+        let handle = app.clone();
+        app.run_on_main_thread(move || {
+            let main = handle.get_webview_window("main").unwrap();
+            main.hide().unwrap();
+            let start = Instant::now();
+            crate::show_main(&handle, true);
+            assert!(main.is_visible().unwrap());
+            tx.send(start.elapsed().as_micros()).unwrap();
+        })
+        .unwrap();
+        values.push(
+            tauri::async_runtime::spawn_blocking(move || {
+                rx.recv_timeout(Duration::from_secs(8)).unwrap()
+            })
+            .await
+            .unwrap(),
+        );
+    }
+    println!("OPEN_US {values:?}");
+}
+
+fn measure_decrypt(a: &mut Engine, b: &mut Engine, sid: SessionId) -> Result<()> {
+    let target = a.profile.target(sid).map_err(pp)?;
+    let body = "测试".repeat(5);
+    assert_eq!(body.len(), 30);
+    let prepared = a.profile.prepare_direct(target, &body).map_err(pp)?;
+    let mut bytes = Vec::new();
+    a.profile
+        .export_direct(&prepared, |packet| {
+            bytes.extend_from_slice(packet);
+            Ok(())
+        })
+        .map_err(pp)?;
+    let mut samples = Vec::new();
+    for _ in 0..30 {
+        let start = Instant::now();
+        let opened = b.profile.open_direct(&bytes, || true).map_err(pp)?;
+        samples.push(start.elapsed().as_micros());
+        assert_eq!(opened.text(), body);
+    }
+    println!("DECRYPT_US {samples:?}");
+    Ok(())
+}
+
 pub fn run(a: &mut Engine) -> Result<()> {
     let initial = a.snapshot()?;
     assert!(!initial.exists && !initial.unlocked);
@@ -61,7 +111,14 @@ pub fn run(a: &mut Engine) -> Result<()> {
     b.confirm(id(&second.h)?, true, "Alice".into())?;
     exchange(a, &mut b, sid, "first.aigis")?;
     exchange(&mut b, a, sid, "reply.aigis")?;
+    measure_decrypt(a, &mut b, sid)?;
     for peer in [&mut *a, &mut b] {
+        #[cfg(target_os = "macos")]
+        fs::remove_file(
+            peer.data
+                .join(format!("opened-{}", env!("CARGO_PKG_VERSION"))),
+        )
+        .unwrap();
         let previous = peer.snapshot()?;
         assert!(previous.contacts[0].active);
         peer.lock();
@@ -70,6 +127,30 @@ pub fn run(a: &mut Engine) -> Result<()> {
             .new_invite(peer.data.join("locked.aigis"), None)
             .is_err());
         peer.unlock(false, 0)?;
+        #[cfg(target_os = "macos")]
+        {
+            let backup = peer
+                .data
+                .join(format!("before-{}.sqlite", env!("CARGO_PKG_VERSION")));
+            let saved = fs::read(&backup).unwrap();
+            let mut restored = Engine::new(
+                peer.data.join("restore"),
+                Arc::default(),
+                Arc::default(),
+                peer.app.clone(),
+                false,
+                vec![],
+                true,
+            )?;
+            restored.restore(backup.clone(), 0)?;
+            assert!(restored.restore(backup.clone(), 0).is_err());
+            restored.unlock(false, 0)?;
+            assert!(restored.snapshot()?.identity == previous.identity);
+            restored.lock();
+            peer.lock();
+            peer.unlock(false, 0)?;
+            assert!(fs::read(&backup).unwrap() == saved);
+        }
         let fresh = peer.snapshot()?;
         assert!(fresh.identity == previous.identity && fresh.contacts[0].sid == first.sid);
     }

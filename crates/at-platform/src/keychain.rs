@@ -15,6 +15,7 @@ const UTF8: u32 = 0x08000100;
 #[link(name = "Security", kind = "framework")]
 unsafe extern "C" {
     fn SecRandomCopyBytes(rng: Ref, count: usize, bytes: *mut u8) -> i32;
+    fn SecItemDelete(query: Ref) -> i32;
     fn SecItemAdd(attributes: Ref, result: *mut Ref) -> i32;
     fn SecItemCopyMatching(query: Ref, result: *mut Ref) -> i32;
     static kSecClass: Ref;
@@ -65,7 +66,11 @@ impl Drop for Owned {
     }
 }
 
-fn query(account: &[u8; 16], secret: Option<&[u8; 32]>) -> Result<Owned, ProtectionError> {
+fn query(
+    account: &[u8; 16],
+    secret: Option<&[u8; 32]>,
+    deleting: bool,
+) -> Result<Owned, ProtectionError> {
     let name = std::ffi::CString::new(format!("{:032x}", u128::from_be_bytes(*account)))
         .map_err(|_| ProtectionError)?;
     // SAFETY: all strings are terminated. CFData copies exactly 32 live bytes.
@@ -90,11 +95,25 @@ fn query(account: &[u8; 16], secret: Option<&[u8; 32]>) -> Result<Owned, Protect
             null(),
             keys.as_ptr(),
             values.as_ptr(),
-            4,
+            if deleting { 3 } else { 4 },
             (&raw const kCFTypeDictionaryKeyCallBacks).cast(),
             (&raw const kCFTypeDictionaryValueCallBacks).cast(),
         ))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn discard_only_the_new_uncommitted_item() {
+    let first = protect_current_user(&[1; 32]).unwrap();
+    let second = protect_current_user(&[2; 32]).unwrap();
+    assert!(discard_uncommitted(&first[..12]).is_err());
+    discard_uncommitted(&first).unwrap();
+    let mut out = [0; 32];
+    assert!(unprotect_current_user(&first, &mut out).is_err());
+    unprotect_current_user(&second, &mut out).unwrap();
+    assert_eq!(out, [2; 32]);
+    discard_uncommitted(&second).unwrap();
 }
 
 pub fn protect_current_user(master: &[u8]) -> Result<Vec<u8>, ProtectionError> {
@@ -104,12 +123,27 @@ pub fn protect_current_user(master: &[u8]) -> Result<Vec<u8>, ProtectionError> {
     if unsafe { SecRandomCopyBytes(null(), account.len(), account.as_mut_ptr()) } != 0 {
         return Err(ProtectionError);
     }
-    let attrs = query(&account, Some(master))?;
+    let attrs = query(&account, Some(master), false)?;
     // SAFETY: a live attributes dictionary, no returned item requested.
     if unsafe { SecItemAdd(attrs.0, null_mut()) } != 0 {
         return Err(ProtectionError);
     }
     Ok([PREFIX, &account].concat())
+}
+
+/// Only for a fresh SecItemAdd whose database transaction did not commit.
+/// Never remove a persisted item's key, which may also protect backups.
+pub fn discard_uncommitted(wrapped: &[u8]) -> Result<(), ProtectionError> {
+    let account = wrapped
+        .strip_prefix(PREFIX)
+        .and_then(|id| id.try_into().ok())
+        .ok_or(ProtectionError)?;
+    let attrs = query(account, None, true)?;
+    // SAFETY: the class, service and full random account strictly scope this deletion.
+    if unsafe { SecItemDelete(attrs.0) } != 0 {
+        return Err(ProtectionError);
+    }
+    Ok(())
 }
 
 pub fn unprotect_current_user(wrapped: &[u8], master: &mut [u8]) -> Result<(), ProtectionError> {
@@ -120,7 +154,7 @@ pub fn unprotect_current_user(wrapped: &[u8], master: &mut [u8]) -> Result<(), P
         .strip_prefix(PREFIX)
         .and_then(|id| id.try_into().ok())
         .ok_or(ProtectionError)?;
-    let attrs = query(account, None)?;
+    let attrs = query(account, None, false)?;
     let mut result = null();
     // SAFETY: the single-item query requests data only. Validate the returned
     // type, length and pointer before copying into the caller's secret buffer.
