@@ -147,6 +147,17 @@ impl Vault {
             self.db.snapshot_into(&dst)
         })?;
         expect_one_text(&dst, c"PRAGMA journal_mode=WAL", "wal")?;
+        // The exported snapshot must stand alone even when the platform keeps
+        // empty WAL and shared-memory files after closing the last connection.
+        let mut checkpoint = dst.prepare(c"PRAGMA main.wal_checkpoint(TRUNCATE)")?;
+        if !checkpoint.next()?
+            || checkpoint.integer(0)? != 0
+            || checkpoint.integer(1)? != 0
+            || checkpoint.integer(2)? != 0
+            || checkpoint.next()?
+        {
+            return Err(Error::Conflict);
+        }
         Ok(())
     }
 

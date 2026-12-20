@@ -205,6 +205,15 @@ impl Profile {
         drop(options.open(&scratch).map_err(|_| Error::Path)?);
         let result = (|| {
             self.state()?.vault.snapshot_into(&scratch)?;
+            // Only this invocation owns the closed, checkpointed scratch DB.
+            // Reopen it without any sidecars to verify the exact standalone file.
+            for file in sidecars(&scratch) {
+                match fs::remove_file(file) {
+                    Ok(()) => (),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                    Err(_) => return Err(Error::Path),
+                }
+            }
             let mut copy = Profile::existing(&scratch)?;
             copy.unlock()?;
             if copy.identity()? != original {
@@ -212,7 +221,7 @@ impl Profile {
             }
             copy.lock();
             self.state()?;
-            if sidecars(&scratch).any(|p| p.exists()) || sidecars(destination).any(|p| p.exists()) {
+            if sidecars(destination).any(|p| p.symlink_metadata().is_ok()) {
                 return Err(Error::Conflict);
             }
             fs::File::options()

@@ -454,7 +454,14 @@ fn verified_snapshot_preserves_live_wal_contacts_and_history_without_overwrite()
     )
     .unwrap();
     let destination = dir.db("checkpoint.sqlite");
+    let stale = dir.db("checkpoint.sqlite-wal");
+    fs::write(&stale, b"unrelated").unwrap();
+    assert_eq!(a.backup_verified(&destination), Err(Error::Conflict));
+    assert!(!destination.exists());
+    assert_eq!(fs::read(&stale).unwrap(), b"unrelated");
+    fs::remove_file(stale).unwrap();
     a.backup_verified(&destination).unwrap();
+    assert!(!sidecars(&destination).any(|p| p.exists()));
     let bytes = fs::read(&destination).unwrap();
     assert_eq!(a.backup_verified(&destination), Err(Error::Exists));
     assert_eq!(fs::read(&destination).unwrap(), bytes);
