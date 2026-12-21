@@ -52,18 +52,23 @@ def build(deps_only=False, selection_check=False):
     run([cargo, "clippy", "--release", "--locked", "--offline", "--all-targets", "--", "-D", "warnings"], env)
     run([cargo, "test", "--release", "--locked", "--offline"], env)
     run([cargo, "build", "--release", "--locked", "--offline"], env)
+    package(TARGET, sodium)
+
+
+def package(target, sodium, registry=None):
+    from macos_update import portable_archive, payload_name
     version = json.loads((DESKTOP / "tauri.conf.json").read_text("utf8"))["version"]
     folder = ROOT / "build/p4" / f"windows-{version}"
     output = folder / "portable"
     output.mkdir(parents=True, exist_ok=True)
-    exe = (TARGET / "release/aigis-type.exe").read_bytes()
+    exe = (target / "release/aigis-type.exe").read_bytes()
     if any(path.encode(enc) in exe for path in (str(ROOT), ROOT.as_posix()) for enc in ("utf8", "utf-16-le")):
         raise RuntimeError("desktop executable contains a local build path")
-    shutil.copyfile(TARGET / "release/aigis-type.exe", output / "AigisType.exe")
-    shutil.copyfile(TARGET / "release/WebView2Loader.dll", output / "WebView2Loader.dll")
+    shutil.copyfile(target / "release/aigis-type.exe", output / "AigisType.exe")
+    shutil.copyfile(target / "release/WebView2Loader.dll", output / "WebView2Loader.dll")
     (output / SODIUM.name).write_bytes(sodium)
     shutil.copyfile(ROOT / "docs/p35-quickstart.md", output / "QQ试用步骤.md")
-    (output / "THIRD-PARTY.md").write_text(notices(output / "WebView2Loader.dll"), encoding="utf-8")
+    (output / "THIRD-PARTY.md").write_text(notices(output / "WebView2Loader.dll", registry), encoding="utf-8")
     dest = folder / f"AigisType-v{version}-preview-Windows-x64-portable.zip"
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for file in sorted(output.iterdir()):
@@ -72,7 +77,9 @@ def build(deps_only=False, selection_check=False):
     with zipfile.ZipFile(dest) as archive:
         if archive.testzip() is not None or len(archive.namelist()) != 5:
             raise RuntimeError("portable ZIP verification failed")
-    (folder / "SHA256.txt").write_text(f"{sha(dest)}  {dest.name}\n", encoding="ascii")
+    payload = folder / payload_name("win")
+    portable_archive(output, payload, version)
+    (folder / "SHA256.txt").write_text("".join(f"{sha(p)}  {p.name}\n" for p in (dest, payload)), encoding="ascii")
 
     print(f"PASS desktop portable build {dest} SHA-256 {sha(dest)}")
 

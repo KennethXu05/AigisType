@@ -1,6 +1,6 @@
 [package]
 name = "aigis-type"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 publish = false
 
@@ -20,12 +20,19 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = { version = "2", default-features = false }
 tauri-plugin-global-shortcut = "2"
 
-[target.'cfg(target_os = "macos")'.dependencies]
 tauri-plugin-updater = "2"
 semver = "1"
-plist = "1"
 tar = "0.4"
 flate2 = "1"
+reqwest = { version = "0.13", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+minisign-verify = "0.3"
+base64 = "0.21"
+sha2 = "0.11"
+tempfile = "3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61.3", features = [

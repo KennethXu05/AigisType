@@ -1,0 +1,73 @@
+name: Sign verified beta
+on:
+  push:
+    tags: ['v*-beta']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  sign:
+    if: github.repository == 'KennethXu05/AigisType'
+    runs-on: ubuntu-24.04
+    environment: aigistype-beta
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.15.0'
+          package-manager-cache: false
+      - name: Require successful native tests for the exact development commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=push&per_page=100" \
+            --jq '[.workflow_runs[] | select(.head_branch=="codex/p4-at2-interop" and .path==".github/workflows/at2.yml")] | sort_by(.id) | last')
+          test "$(jq -r .head_sha <<< "$run")" = "$GITHUB_SHA"
+          test "$(jq -r .conclusion <<< "$run")" = success
+          id=$(jq -r .id <<< "$run")
+          attempt=$(jq -r .run_attempt <<< "$run")
+          echo "BUILD_RUN=$id" >> "$GITHUB_ENV"
+          echo "BUILD_ATTEMPT=$attempt" >> "$GITHUB_ENV"
+          gh run download "$id" --repo "$GITHUB_REPOSITORY" --pattern "desktop-*-$attempt" --dir build/verified
+      - name: Install pinned signing CLI
+        working-directory: crates/at-desktop
+        run: npm ci --ignore-scripts --no-fund --no-audit
+      - name: Sign versioned packages and beta manifest
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: python3 -B scripts/prepare_beta.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-beta-${{ github.run_attempt }}
+          path: |
+            build/beta/
+            build/notes.md
+          if-no-files-found: error
+          retention-days: 7
+  draft:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Stage a prerelease for final verification
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "signed-beta-$GITHUB_RUN_ATTEMPT" --dir output
+          (cd output/beta && sha256sum --strict -c SHA256.txt)
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --target "$GITHUB_SHA" --draft --prerelease --title "AigisType $GITHUB_REF_NAME · Windows & macOS" \
+            --notes-file output/notes.md output/beta/*

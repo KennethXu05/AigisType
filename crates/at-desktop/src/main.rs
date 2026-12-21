@@ -8,7 +8,6 @@ mod metrics;
 mod outbound;
 #[cfg(windows)]
 mod popup;
-#[cfg(target_os = "macos")]
 mod updates;
 mod view;
 #[cfg(windows)]
@@ -372,11 +371,9 @@ fn window_ready(window: WebviewWindow) -> Result<()> {
         let app = window.app_handle().clone();
         let actor = app.state::<Actor>().inner().clone();
         tauri::async_runtime::spawn(async move {
+            updates::smoke::run(&app).await;
             #[cfg(target_os = "macos")]
-            {
-                updates::smoke::run(&app).await;
-                engine::smoke::measure_open(&app).await;
-            }
+            engine::smoke::measure_open(&app).await;
             if let Err(err) = actor.request(engine::smoke::run).await {
                 eprintln!("Desktop smoke failed: {err}");
                 app.exit(1);
@@ -445,16 +442,13 @@ fn shortcut_handler(
     }
 }
 
-fn tray(app: &AppHandle) -> tauri::Result<()> {
+fn tray(app: &AppHandle, profile: &std::path::Path) -> tauri::Result<()> {
     let contacts = MenuItem::with_id(app, "contacts", "联系人与导入", true, None::<&str>)?;
     let lock = MenuItem::with_id(app, "lock", "立即锁定", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "锁定并退出", true, None::<&str>)?;
-    #[cfg(target_os = "macos")]
     let update = MenuItem::with_id(app, "update", "检查更新…", true, None::<&str>)?;
-    #[cfg(target_os = "macos")]
-    let menu = Menu::with_items(app, &[&contacts, &lock, &update, &quit])?;
-    #[cfg(windows)]
-    let menu = Menu::with_items(app, &[&contacts, &lock, &quit])?;
+    let automatic = updates::setup(app, profile)?;
+    let menu = Menu::with_items(app, &[&contacts, &lock, &update, &automatic, &quit])?;
     let mut builder = TrayIconBuilder::with_id("aigis-tray")
         .menu(&menu)
         .tooltip("AigisType")
@@ -473,15 +467,20 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
                 show_main(tray.app_handle(), false);
             }
         })
-        .on_menu_event(|app, event| match event.id().as_ref() {
+        .on_menu_event(move |app, event| match event.id().as_ref() {
             "contacts" => show_main(app, false),
             "lock" => {
                 if let Some(actor) = app.try_state::<Actor>() {
                     actor.force_lock(app);
                 }
             }
-            #[cfg(target_os = "macos")]
-            "update" => updates::start(app),
+            "update" => {
+                updates::start(app, true);
+            }
+            "auto-update" => updates::switch(app, &automatic),
+            "quit" if updates::installing() => {
+                app.dialog().message("正在安装更新，请稍候。").show(|_| {});
+            }
             "quit" => {
                 if let Some(actor) = app.try_state::<Actor>() {
                     actor.force_lock(app);
@@ -588,11 +587,9 @@ fn main() {
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
-            {
-                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-                app.handle()
-                    .plugin(tauri_plugin_updater::Builder::new().build())?;
-            }
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            app.handle()
+                .plugin(tauri_plugin_updater::Builder::new().build())?;
             std::fs::create_dir_all(&root)?;
             let label = if profile == "default" {
                 "AigisType".to_owned()
@@ -666,7 +663,7 @@ fn main() {
                 return Err(std::io::Error::other("session notifications unavailable").into());
             }
             app.manage(actor);
-            tray(app.handle())?;
+            tray(app.handle(), &root)?;
             let handle = app.handle().clone();
             main.on_window_event(move |event| match event {
                 WindowEvent::CloseRequested { api, .. } => {

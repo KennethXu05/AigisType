@@ -407,6 +407,9 @@ impl Engine {
     }
 
     pub fn unlock(&mut self, create: bool, requested_epoch: u32) -> Result<()> {
+        if crate::updates::installing() {
+            return Err("正在更新，暂时无法解锁。".into());
+        }
         if self.gate.lock_epoch.load(Ordering::Acquire) != requested_epoch {
             return Err("窗口已锁定，请重新解锁。".into());
         }

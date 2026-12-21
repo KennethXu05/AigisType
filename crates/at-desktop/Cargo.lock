@@ -23,23 +23,29 @@ version = "0.1.0"
 
 [[package]]
 name = "aigis-type"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "aigis-native",
  "at-protocol",
  "at-store",
+ "base64 0.21.7",
  "cc",
  "flate2",
+ "minisign-verify",
  "plist",
+ "reqwest",
+ "rustls",
  "semver",
  "serde",
  "serde_json",
+ "sha2",
  "tar",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-updater",
+ "tempfile",
  "windows 0.61.3",
 ]
 

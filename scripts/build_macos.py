@@ -87,6 +87,10 @@ def package(folder):
     run("codesign", "--verify", "--strict", restored / app.name)
     # Exercise the exact extracted, ad-hoc signed binary without enabling ci-smoke.
     binary = restored / app.name / "Contents/MacOS/AigisType"
+    # No network activity in the idle measurement on this disposable runner.
+    prefs = Path.home() / "Library/Application Support/AigisType/.updates"
+    prefs.mkdir(parents=True, exist_ok=True)
+    (prefs / "disabled").write_bytes(b"off")
     measure(binary, OUT)
     archive.replace(ARCHIVE)
     payload = OUT / f"AigisType-macOS-{ARCH}.app.tar.gz"
@@ -130,7 +134,7 @@ def main():
     for lib in ("libpqmagic_std.a", "libsodium.a"):
         require(sha(P4 / "native" / lib) == verified["sha256"][lib], lib)
     OUT.mkdir(parents=True, exist_ok=True)
-    require(not os.environ.get("AIGIS_UPDATE_PUBLIC_KEY"), "previews must not use release credentials")
+    require(not os.environ.get("TAURI_SIGNING_PRIVATE_KEY"), "build jobs must not use release credentials")
     os.environ.update(CARGO_TARGET_DIR=str(TARGET), AT_PQMAGIC_LIB_DIR=str(P4 / "native"),
                       MACOSX_DEPLOYMENT_TARGET="15.0")
     run("clang", "-fobjc-arc", "-fblocks", "-Wall", "-Wextra", "-Werror", "-Wno-deprecated-declarations",

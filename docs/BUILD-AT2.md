@@ -44,7 +44,14 @@ python -B tests/at2_runner.py local build/p2/profile/at-profile.exe build/p4/car
 
 ## macOS 桌面包
 
-互通完成后，每个 Mac 任务调用 [桌面构建脚本](../scripts/build_macos.py)。脚本检查原生库摘要，测试 AppKit、WebView、临时签名升级和资料库恢复，关闭测试入口后构建应用，验证签名、架构、依赖、解包启动与 DMG 只读挂载。`desktop-macos-<架构>-<尝试次数>` 产物包含 ZIP、DMG、更新归档、性能记录和校验文件。请从 [预发布页](https://github.com/KennethXu05/AigisType/releases/tag/v0.4.0-beta) 获取长期下载链接。预览版使用临时签名，不启用正式更新。
+互通完成后，每个 Mac 任务调用 [桌面构建脚本](../scripts/build_macos.py)。脚本检查原生库摘要，测试 AppKit、WebView、临时签名升级和资料库恢复，关闭测试入口后构建应用，验证签名、架构、依赖、解包启动与 DMG 只读挂载。`desktop-macos-<架构>-<尝试次数>` 产物包含 ZIP、DMG、更新归档、性能记录和校验文件。请从 [预发布页](https://github.com/KennethXu05/AigisType/releases/tag/v0.4.1-beta) 获取长期下载链接。Mac 应用使用临时平台签名。Windows 在一台 x64 运行器中额外运行 [便携版构建](../scripts/build_windows_ci.py)。两种桌面均验证一次性签名密钥、错误架构、拒绝降级、取消和实际文件替换。普通构建只有更新公钥。
+
+## 测试版更新发布
+
+1. 同步桌面版本号和 [变更摘要](beta-notes.md)，将源码推送至 codex/p4-at2-interop。四项任务通过后，在同一提交创建格式为 vX.Y.Z-beta 的标签。版本号必须递增。
+2. [签名流程](../.github/workflows/beta.yml) 要求同一提交的分支测试通过，仅使用当次产物。受限环境 aigistype-beta 仅允许测试版标签。签名步骤使用环境 Secrets 中的专用 Tauri 密钥和密码，发布草稿步骤独立运行。请严格限制可推送发布标签的账号。不要在普通构建或 PR 中传入签名凭据。
+3. [准备脚本](../scripts/prepare_beta.py) 复核归档和校验值，生成三个绑定版本的更新包签名以及签名的 latest.json。核对发布草稿和三套更新签名后再公开为预发布。客户端从公开 Releases 列表筛选最新的 vX.Y.Z-beta 预发布，拒绝草稿、其他渠道、旧版本及不匹配的架构。
+4. 可将草稿文件下载到独立空目录，在 Windows 桌面测试构建中将 AT_RELEASE_VERIFY 设为该目录的绝对路径，再运行 tests/p43_launch.py 并传入 ci-smoke 可执行文件路径。测试会使用嵌入公钥验证清单及三个包。公开后附加 AT_LIVE_VERIFY=1 可检查实时清单和同版判断。这两个变量仅在测试构建生效。
 
 ## Windows 上检查 Darwin 代码
 

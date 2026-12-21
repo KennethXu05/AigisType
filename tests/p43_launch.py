@@ -37,12 +37,11 @@ def smoke(exe, shift=False):
     if os.name == "nt":
         args.append("--no-hotkeys")
     with scratch() as folder:
-        if sys.platform == "darwin":
-            sys.path.insert(0, str(ROOT / "scripts"))
-            from macos_update import fixture
-            fixture(Path(folder), exe, platform.machine())
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from macos_update import fixture
+        args[0] = fixture(Path(folder), exe.resolve(), "win" if os.name == "nt" else platform.machine())
         result = subprocess.run(args, env=dict(os.environ, AT_SMOKE_DIR=folder),
-                                capture_output=True, timeout=60)
+                                capture_output=True, timeout=180)
         if result.returncode or PASS not in result.stdout:
             for line in result.stderr.decode("utf8", "replace").splitlines():
                 if line.startswith(("Desktop smoke failed:", "Desktop initialization failed:", "thread ")):
@@ -51,9 +50,12 @@ def smoke(exe, shift=False):
         if not all((Path(folder) / p / "profile.sqlite").is_file() for p in ("fresh", "fresh/peer")):
             raise RuntimeError("missing independent profiles")
     print(PASS.decode("ascii"))
+    if "AT_RELEASE_VERIFY" in os.environ:
+        assert b"PASS release metadata and all three signed packages" in result.stdout
+        print("PASS release metadata and all three signed packages", "online" if "AT_LIVE_VERIFY" in os.environ else "offline")
+    assert b"PASS signed updater:" in result.stdout
+    print("PASS signed updater: offline, unchanged, downgrade, channel, architecture, signature, version, cancel and install")
     if sys.platform == "darwin":
-        assert b"PASS signed updater:" in result.stdout
-        print("PASS signed updater: offline, unchanged, downgrade, channel, architecture, signature, version, cancel and install")
         print("PASS profile checkpoint, restore, repeat unlock and no overwrite", "Shift" if shift else "default")
         for line in result.stdout.splitlines():
             if line.startswith((b"OPEN_US ",b"DECRYPT_US ")):
