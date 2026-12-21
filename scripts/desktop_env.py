@@ -15,6 +15,11 @@ WEB = BUILD / "web"
 
 def environment(online=False):
     env = prepare()
+    # Rust panic locations include absolute dependency paths. Keep the builder's
+    # home directory out of desktop distributions, including paths with spaces.
+    flags = env.pop("RUSTFLAGS").split()
+    flags.extend(f"--remap-path-prefix={p}=/aigistype" for p in dict.fromkeys((str(ROOT), ROOT.as_posix())))
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
     env["CARGO_TARGET_DIR"] = str(TARGET)
     env["AT_PQMAGIC_LIB_DIR"] = str(P0)
     env["CARGO_NET_OFFLINE"] = "false" if online else "true"

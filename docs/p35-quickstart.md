@@ -1,4 +1,4 @@
-# AigisType P3.5 · Windows 单机试用
+# AigisType 0.4.0 · Windows 便携版试用
 
 解压到可写目录，保留 AigisType.exe 和两个 DLL。先从托盘退出旧版本，避免热键冲突。资料库位于程序同目录 data 下，使用原 Windows 用户打开。建议用合成消息验收。
 
@@ -8,7 +8,7 @@
 
 ## Bob 如何回复
 
-Bob 核对后先看到灰色联系人。复制 Alice 发来的完整 AT2. 密文，按住 Ctrl+Alt+Shift+V 查看。成功看到原文后，按 Ctrl+Alt+Shift+K 选中联系人，框选回复后按 Ctrl+Alt+Shift+E。此处 Shift 仅用于以 --shift-hotkeys 启动的实例。联系人名采用本机备注，未备注时显示指纹末尾。等待期间不要退出或锁定，未完成的配对仅保存在内存中。
+Bob 核对后先看到灰色联系人。复制 Alice 发来的完整 AT2. 密文，按住 Ctrl+Alt+V 查看。成功看到原文后，按 Ctrl+Alt+K 选中联系人，框选回复后按 Ctrl+Alt+E。仅在下方单机双端测试中，Bob 使用带 Shift 的快捷键。联系人名采用本机备注，未备注时显示指纹末尾。等待期间不要退出或锁定，未完成的配对仅保存在内存中。
 
 ## 框选加密
 

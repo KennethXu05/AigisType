@@ -56,6 +56,9 @@ def build(deps_only=False, selection_check=False):
     folder = ROOT / "build/p4" / f"windows-{version}"
     output = folder / "portable"
     output.mkdir(parents=True, exist_ok=True)
+    exe = (TARGET / "release/aigis-type.exe").read_bytes()
+    if any(path.encode(enc) in exe for path in (str(ROOT), ROOT.as_posix()) for enc in ("utf8", "utf-16-le")):
+        raise RuntimeError("desktop executable contains a local build path")
     shutil.copyfile(TARGET / "release/aigis-type.exe", output / "AigisType.exe")
     shutil.copyfile(TARGET / "release/WebView2Loader.dll", output / "WebView2Loader.dll")
     (output / SODIUM.name).write_bytes(sodium)

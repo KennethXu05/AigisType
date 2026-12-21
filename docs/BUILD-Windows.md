@@ -1,6 +1,6 @@
 # 从源码构建 AigisType
 
-目标为 Windows 11 x64，Rust 目标为 `x86_64-pc-windows-gnu`。所有命令从仓库根目录执行。只需运行程序时，可直接下载 [Windows 便携包](https://github.com/KennethXu05/AigisType/releases/tag/v0.3.5.1-beta)。
+目标为 Windows 11 x64，Rust 目标为 `x86_64-pc-windows-gnu`。所有命令从仓库根目录执行。只需运行程序时，可直接下载 [Windows 便携包](https://github.com/KennethXu05/AigisType/releases/tag/v0.4.0-beta)。
 
 ## 源码目录
 
@@ -38,7 +38,7 @@ python -u scripts/desktop_env.py fetch
 python -u scripts/build_p3.py
 ```
 
-逐条运行，出现错误先解决当前步骤。P0 的原生编译需要可写的短 ASCII 临时路径，可通过环境变量 `AT_STAGE` 指定。使用验证脚本可确保 Windows 测试程序旁有匹配的 DLL。桌面构建将执行类型检查、前端打包、Rust 格式检查、Clippy、测试和 ZIP 校验。输出位于 `build/p3/p35-1/`。
+逐条运行，出现错误先解决当前步骤。P0 的原生编译需要可写的短 ASCII 临时路径，可通过环境变量 `AT_STAGE` 指定。使用验证脚本可确保 Windows 测试程序旁有匹配的 DLL。桌面构建将执行类型检查、前端打包、Rust 格式检查、Clippy、测试和 ZIP 校验。输出位于 `build/p4/windows-0.4.0/`。
 
 只运行早期向量测试可执行 `python tests/spec_vectors.py`。AT2 测试可使用已核验的便携版 DLL，运行 `python tests/spec_vectors_v2.py 路径/libsodium.dll`。
 

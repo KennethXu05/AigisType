@@ -1,6 +1,6 @@
 # AT2 无界面双端验证
 
-本流程构建 `at-peer` 和 `at-profile`，用于合成身份测试。AT2 版本 0x02、套件 0x01、消息格式、签名上下文与四把方向密钥沿用原协议。桌面试用版另见 [Windows 构建](BUILD-Windows.md)。
+本流程构建 `at-peer` 和 `at-profile`，用于合成身份测试。AT2 版本 0x02、套件 0x01、消息格式、签名上下文与四把方向密钥沿用原协议。桌面试用版另见 [Windows 构建](BUILD-Windows.md) 与 [macOS 试用说明](macOS-preview.md)。
 
 ## 本机复测
 
@@ -13,7 +13,7 @@ python -B tests/at2_exchange_rejection.py build/p4/cargo/release/at-profile.exe
 python -B tests/at2_runner.py local build/p4/cargo/release/at-profile.exe
 ```
 
-已安装依赖后从第二条开始。Windows 上已有项目内 Rust 离线归档、PATH 中没有 Cargo 时会使用项目的 Rust 工具链。也可以使用 rustup 的 GNU x64 工具链。macOS 使用原生 Apple Silicon 工具链、Xcode 16.4 和虚拟环境中的 Python 构建工具，命令去掉 `.exe`。macOS 资料库测试会在默认 Keychain 中创建合成主密钥项，仅在隔离的临时测试账号或一次性运行器中执行。删除测试目录不会删除 Keychain 项。
+已安装依赖后从第二条开始。Windows 上已有项目内 Rust 离线归档、PATH 中没有 Cargo 时会使用项目的 Rust 工具链。也可以使用 rustup 的 GNU x64 工具链。macOS 使用对应架构的原生工具链、Xcode 16.4 和虚拟环境中的 Python 构建工具，命令去掉 `.exe`。macOS 资料库测试会在默认 Keychain 中创建合成主密钥项，仅在隔离的临时测试账号或一次性运行器中执行。删除测试目录不会删除 Keychain 项。
 
 初次构建如缺少归档，会下载到 `third_party/`，校验 SHA-256 后再使用。原生源码在临时目录解开，Windows 使用独立的 w64devkit 2.12.1。无需原 Windows 开发机的私有工具 ZIP。构建输入如下。
 
@@ -36,11 +36,15 @@ python -B tests/at2_runner.py local build/p2/profile/at-profile.exe build/p4/car
 
 ## 跨运行器流程
 
-[工作流](../.github/workflows/at2.yml)为 [Windows x64、macOS ARM64](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) 各安排一个并发任务。macOS 使用[镜像内的 Xcode](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md) 和一次性 Keychain。普通任务仅需只读代码和 Actions 权限，无发布凭据。构建产物及摘要保留 7 天，测试报文保留 1 天。公开仓库的测试工件应按公开信息处理。
+[工作流](../.github/workflows/at2.yml)并行运行四个任务。Windows x64 分别与 macOS 15 Apple Silicon 和 Intel 配成两组，独立完成六阶段交换。macOS 使用[镜像内的 Xcode](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md) 和一次性 Keychain。普通任务仅需只读代码和 Actions 权限，无发布凭据。构建产物及摘要保留 7 天，测试报文保留 1 天。公开仓库的测试工件应按公开信息处理。
 
 每台机器维持邀请方 A 和应答方 B 两个独立进程，在两条不同会话中分别承担这两种角色。两边先交换 INIT，再交换 RESP，再核对 h、SID、全部八组安全码。每条会话中 A 发首条、B 查看后回复、A 查看后激活。两种邀请方向并行执行。双方重启解锁后，再通过第六步 `resumed` 各发一条新密文，核对会话、方向和新 nonce，验证串线拒绝及新旧正文交替查看。测试对发送端检查 nonce 更新，接收端仍可重复查看合法旧包。短文本用 AT2 编码，文件在测试信封中使用 Base64，进入程序前还原二进制。每端独立生成测试正文并在本机核对解密摘要。身份库、私钥、共享秘密、草稿和明文日志不进入工件。
 
-[单步交换](../.github/actions/at2-phase/action.yml)只上传当前步骤的单个文件。[下载](https://cli.github.com/manual/gh_run_download)限定当前仓库、运行编号、尝试次数、对端及阶段。整个流程必须两端同时运行，失败后应重跑全部任务。仅看到构建包或单端通过不足以判定 XP-01。CI 核对是合成测试断言，实际配对仍需双方经独立可信渠道核对安全码。
+[单步交换](../.github/actions/at2-phase/action.yml)只上传当前步骤的单个文件。[下载](https://cli.github.com/manual/gh_run_download)限定当前仓库、运行编号、尝试次数、架构分组、对端及阶段。整个流程必须两端同时运行，失败后应重跑全部任务。仅看到构建包或单端通过不足以判定 XP-01。CI 核对是合成测试断言，实际配对仍需双方经独立可信渠道核对安全码。
+
+## macOS 桌面包
+
+互通完成后，每个 Mac 任务调用 [桌面构建脚本](../scripts/build_macos.py)。脚本检查原生库摘要，测试 AppKit、WebView、临时签名升级和资料库恢复，关闭测试入口后构建应用，验证签名、架构、依赖、解包启动与 DMG 只读挂载。`desktop-macos-<架构>-<尝试次数>` 产物包含 ZIP、DMG、更新归档、性能记录和校验文件。请从 [预发布页](https://github.com/KennethXu05/AigisType/releases/tag/v0.4.0-beta) 获取长期下载链接。预览版使用临时签名，不启用正式更新。
 
 ## Windows 上检查 Darwin 代码
 
