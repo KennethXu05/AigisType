@@ -1,16 +1,17 @@
 # AigisType
 
-**Windows 与 macOS 一对一消息加密** · [v0.4.1-beta 预发布版](https://github.com/KennethXu05/AigisType/releases/tag/v0.4.1-beta)
+**Windows 与 macOS 一对一消息加密** · [v0.4.2-beta 预发布版](https://github.com/KennethXu05/AigisType/releases/tag/v0.4.2-beta)
 
 双方可以使用不同系统。各自在本机创建身份、交换配对文件，再通过常用聊天软件发送密文。无需注册 AigisType 账号或搭建服务器。
 
 | 系统 | 下载 | 运行方式 |
 | --- | --- | --- |
-| Windows 11 x64 | [Windows 便携版 ZIP](https://github.com/KennethXu05/AigisType/releases/download/v0.4.1-beta/AigisType-v0.4.1-preview-Windows-x64-portable.zip) | 完整解压到可写目录，运行 `AigisType.exe` |
-| macOS 15+ · Apple Silicon | [Mac M 系列 DMG](https://github.com/KennethXu05/AigisType/releases/download/v0.4.1-beta/AigisType-macOS-arm64.dmg) | 打开镜像，将 AigisType 拖入「应用程序」 |
-| macOS 15+ · Intel | [Mac Intel DMG](https://github.com/KennethXu05/AigisType/releases/download/v0.4.1-beta/AigisType-macOS-x86_64.dmg) | 打开镜像，将 AigisType 拖入「应用程序」 |
+| Windows 11 x64 | [Windows 安装版 EXE](https://github.com/KennethXu05/AigisType/releases/download/v0.4.2-beta/AigisType-v0.4.2-beta-Windows-x64-Setup.exe) | 安装到当前用户，从开始菜单启动 |
+| Windows 11 x64 | [Windows 便携版 ZIP](https://github.com/KennethXu05/AigisType/releases/download/v0.4.2-beta/AigisType-v0.4.2-preview-Windows-x64-portable.zip) | 完整解压到可写目录，运行 `AigisType.exe` |
+| macOS 15+ · Apple Silicon | [Mac M 系列 DMG](https://github.com/KennethXu05/AigisType/releases/download/v0.4.2-beta/AigisType-macOS-arm64.dmg) | 打开镜像，将 AigisType 拖入「应用程序」 |
+| macOS 15+ · Intel | [Mac Intel DMG](https://github.com/KennethXu05/AigisType/releases/download/v0.4.2-beta/AigisType-macOS-x86_64.dmg) | 打开镜像，将 AigisType 拖入「应用程序」 |
 
-[版本说明](https://github.com/KennethXu05/AigisType/releases/tag/v0.4.1-beta) · [SHA-256 校验文件](https://github.com/KennethXu05/AigisType/releases/download/v0.4.1-beta/SHA256.txt) · [Windows 指南](https://github.com/KennethXu05/AigisType/blob/v0.4.1-beta/docs/p35-quickstart.md) · [Mac 指南](https://github.com/KennethXu05/AigisType/blob/v0.4.1-beta/docs/macOS-preview.md)
+[版本说明](https://github.com/KennethXu05/AigisType/releases/tag/v0.4.2-beta) · [SHA-256 校验文件](https://github.com/KennethXu05/AigisType/releases/download/v0.4.2-beta/SHA256.txt) · [Windows 指南](https://github.com/KennethXu05/AigisType/blob/v0.4.2-beta/docs/p35-quickstart.md) · [Mac 指南](https://github.com/KennethXu05/AigisType/blob/v0.4.2-beta/docs/macOS-preview.md)
 
 **请仅使用测试身份和非敏感消息试用。** Windows 程序未签名。两个 Mac 包使用临时签名，尚未通过 Apple Developer ID 签名和公证，系统可能阻止打开。请保留系统安全设置。
 
@@ -18,7 +19,9 @@
 
 0.4.0 及以前的用户请先手动更新一次。退出所有实例并备份，Windows 将便携包解压到原程序目录并保留 `data`，Mac 替换「应用程序」中的 AigisType.app，保留资料库和钥匙串。
 
-从本版开始，启动 15 秒后会检查 GitHub 公开测试版，自动检查每 24 小时最多一次。右击 Windows 托盘图标或点 Mac 菜单栏图标，可关闭「自动检查更新（每天）」或点「检查更新…」。检查不上传聊天或身份数据。看到新版说明与大小后，确认才会锁定、下载、验签、安装和重启。请先完成配对，退出其他实例。更新器只接受项目专用密钥签署的测试版清单和对应系统的程序包。
+0.4.1 便携版可直接更新并继续使用原目录。切换到安装版时，先退出便携版，创建新身份前选择导入原来的 data\default\profile.sqlite。安装版卸载保留资料库。
+
+从 0.4.1 开始，启动 15 秒后会检查 GitHub 公开测试版，自动检查每 24 小时最多一次。右击 Windows 托盘图标或点 Mac 菜单栏图标，可关闭「自动检查更新（每天）」或点「检查更新…」。检查不上传聊天或身份数据。看到新版说明与大小后，确认才会锁定、下载、验签、安装和重启。请先完成配对，退出其他实例。更新器只接受项目专用密钥签署的测试版清单和对应系统的程序包。
 
 ## 1. 项目简介
 
@@ -26,7 +29,7 @@
 
 日常聊天时，在 AigisType 里选人，回到聊天框写好消息并选中全文。按快捷键加密并复制，再用密文覆盖原文，检查后手动发送。对方按住快捷键即可临时查看。**加密和解密在本机完成，聊天软件仍能接触加密前的草稿。**
 
-[浏览本版源码](https://github.com/KennethXu05/AigisType/tree/v0.4.1-beta) · [下载本版源码](https://github.com/KennethXu05/AigisType/archive/refs/tags/v0.4.1-beta.zip) · [Windows 构建](https://github.com/KennethXu05/AigisType/blob/v0.4.1-beta/docs/BUILD-Windows.md) · [跨平台构建与测试](https://github.com/KennethXu05/AigisType/blob/v0.4.1-beta/docs/BUILD-AT2.md) · [MIT 许可证](LICENSE)
+[浏览本版源码](https://github.com/KennethXu05/AigisType/tree/v0.4.2-beta) · [下载本版源码](https://github.com/KennethXu05/AigisType/archive/refs/tags/v0.4.2-beta.zip) · [Windows 构建](https://github.com/KennethXu05/AigisType/blob/v0.4.2-beta/docs/BUILD-Windows.md) · [跨平台构建与测试](https://github.com/KennethXu05/AigisType/blob/v0.4.2-beta/docs/BUILD-AT2.md) · [MIT 许可证](LICENSE)
 
 ## 2. 下载与运行
 
@@ -37,12 +40,13 @@
 <details>
 <summary>如何核对下载文件？</summary>
 
-在下载目录执行与你的系统对应的命令，将结果与 [SHA256.txt](https://github.com/KennethXu05/AigisType/releases/download/v0.4.1-beta/SHA256.txt) 中同名文件的摘要逐位比较。如果不一致，请停止使用。
+在下载目录执行与你的系统对应的命令，将结果与 [SHA256.txt](https://github.com/KennethXu05/AigisType/releases/download/v0.4.2-beta/SHA256.txt) 中同名文件的摘要逐位比较。如果不一致，请停止使用。
 
 **Windows PowerShell**
 
 ```powershell
-Get-FileHash .\AigisType-v0.4.1-preview-Windows-x64-portable.zip -Algorithm SHA256
+Get-FileHash .\AigisType-v0.4.2-beta-Windows-x64-Setup.exe -Algorithm SHA256
+Get-FileHash .\AigisType-v0.4.2-preview-Windows-x64-portable.zip -Algorithm SHA256
 ```
 
 **macOS 终端**（按下载的文件选一行）
@@ -137,7 +141,7 @@ Alice 使用默认快捷键。Bob 的 K、E、D、V 四个全局快捷键需要�
 | 会话密钥派生 | HKDF-SHA256 | 以握手摘要为盐，从共享秘密派生密钥。Alice → Bob 和 Bob → Alice 各使用独立的 32 字节消息密钥。 |
 | 消息加密与完整性校验 | XChaCha20-Poly1305-IETF | 每条消息生成 24 字节随机数（nonce），认证标签为 16 字节。验证失败时不显示正文。 |
 
-Aigis-Sig 与 Aigis-Enc 使用 PQMagic 原版算法的 **SHAKE 模式**。消息加密和密钥派生由 libsodium 提供。可查阅[构建参数](https://github.com/KennethXu05/AigisType/blob/v0.4.1-beta/scripts/p0.py)、[算法长度常量](https://github.com/KennethXu05/AigisType/blob/v0.4.1-beta/crates/aigis-native/src/lib.rs)、[配对与收发逻辑](https://github.com/KennethXu05/AigisType/blob/v0.4.1-beta/crates/at-protocol/src/peer.rs)及[密码库接口](https://github.com/KennethXu05/AigisType/blob/v0.4.1-beta/crates/aigis-native/src/backend.rs)。
+Aigis-Sig 与 Aigis-Enc 使用 PQMagic 原版算法的 **SHAKE 模式**。消息加密和密钥派生由 libsodium 提供。可查阅[构建参数](https://github.com/KennethXu05/AigisType/blob/v0.4.2-beta/scripts/p0.py)、[算法长度常量](https://github.com/KennethXu05/AigisType/blob/v0.4.2-beta/crates/aigis-native/src/lib.rs)、[配对与收发逻辑](https://github.com/KennethXu05/AigisType/blob/v0.4.2-beta/crates/at-protocol/src/peer.rs)及[密码库接口](https://github.com/KennethXu05/AigisType/blob/v0.4.2-beta/crates/aigis-native/src/backend.rs)。
 
 ## 5. 注意事项
 

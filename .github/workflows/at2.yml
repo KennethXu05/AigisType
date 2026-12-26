@@ -104,8 +104,10 @@ jobs:
         with:
           node-version: '24.15.0'
           package-manager-cache: false
-      - name: Test signed portable upgrades and build Windows desktop
+      - name: Test signed Windows updates, setup, repair and uninstall
         if: runner.os == 'Windows' && matrix.pair == 'arm64'
+        env:
+          AT_HOSTED: ${{ runner.environment }}
         run: python -u -B scripts/build_windows_ci.py
       - name: Save verified Windows desktop and update packages
         if: runner.os == 'Windows' && matrix.pair == 'arm64'

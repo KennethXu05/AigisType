@@ -368,7 +368,6 @@ impl Engine {
         changed(&self.app);
     }
 
-    #[cfg(target_os = "macos")]
     pub fn restore(&mut self, path: PathBuf, epoch: u32) -> Result<()> {
         let destination = self.data.join("profile.sqlite");
         if self.gate.unlocked.load(Ordering::Acquire) || destination.exists() {
@@ -382,7 +381,6 @@ impl Engine {
         source.backup_verified(&destination).map_err(pp)
     }
 
-    #[cfg(target_os = "macos")]
     fn checkpoint_upgrade(&self, create: bool) -> Result<()> {
         // The original database remains in place. Keep a verified checkpoint before
         // allowing any writes from a new desktop version, once per profile.
@@ -418,7 +416,6 @@ impl Engine {
         } else {
             self.profile.unlock().map_err(pp)?;
         }
-        #[cfg(target_os = "macos")]
         if let Err(error) = self.checkpoint_upgrade(create) {
             self.profile.lock();
             return Err(error);

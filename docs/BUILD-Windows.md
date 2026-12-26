@@ -1,6 +1,6 @@
 # 从源码构建 AigisType
 
-目标为 Windows 11 x64，Rust 目标为 `x86_64-pc-windows-gnu`。所有命令从仓库根目录执行。只需运行程序时，可直接下载 [Windows 便携包](https://github.com/KennethXu05/AigisType/releases/tag/v0.4.1-beta)。
+目标为 Windows 11 x64，Rust 目标为 `x86_64-pc-windows-gnu`。所有命令从仓库根目录执行。只需运行程序时，可直接下载 [Windows 安装包或便携包](https://github.com/KennethXu05/AigisType/releases/tag/v0.4.2-beta)。
 
 ## 源码目录
 
@@ -38,7 +38,7 @@ python -u scripts/desktop_env.py fetch
 python -u scripts/build_p3.py
 ```
 
-逐条运行，出现错误先解决当前步骤。P0 的原生编译需要可写的短 ASCII 临时路径，可通过环境变量 `AT_STAGE` 指定。使用验证脚本可确保 Windows 测试程序旁有匹配的 DLL。桌面构建将执行类型检查、前端打包、Rust 格式检查、Clippy、测试和 ZIP 校验。输出位于 `build/p4/windows-0.4.1/`。
+逐条运行，出现错误先解决当前步骤。P0 的原生编译需要可写的短 ASCII 临时路径，可通过环境变量 `AT_STAGE` 指定。使用验证脚本可确保 Windows 测试程序旁有匹配的 DLL。桌面构建将执行类型检查、前端打包、Rust 格式检查、Clippy、测试和 ZIP 校验。输出位于 `build/p4/windows-0.4.2/`。生成上述便携版后，可运行 `python -B scripts/windows_setup.py`。脚本下载并校验 NSIS 3.13，生成同目录的 Setup.exe 并更新 SHA256.txt。仅在 GitHub 托管的临时 Windows 运行器上自动安装、修复和卸载。
 
 只运行早期向量测试可执行 `python tests/spec_vectors.py`。AT2 测试可使用已核验的便携版 DLL，运行 `python tests/spec_vectors_v2.py 路径/libsodium.dll`。
 

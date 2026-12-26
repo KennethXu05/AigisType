@@ -25,7 +25,6 @@ fn exchange(a: &mut Engine, b: &mut Engine, sid: SessionId, file: &str) -> Resul
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
 pub async fn measure_open(app: &AppHandle) {
     use tauri::Manager;
     let mut values = Vec::new();
@@ -113,7 +112,6 @@ pub fn run(a: &mut Engine) -> Result<()> {
     exchange(&mut b, a, sid, "reply.aigis")?;
     measure_decrypt(a, &mut b, sid)?;
     for peer in [&mut *a, &mut b] {
-        #[cfg(target_os = "macos")]
         fs::remove_file(
             peer.data
                 .join(format!("opened-{}", env!("CARGO_PKG_VERSION"))),
@@ -127,7 +125,6 @@ pub fn run(a: &mut Engine) -> Result<()> {
             .new_invite(peer.data.join("locked.aigis"), None)
             .is_err());
         peer.unlock(false, 0)?;
-        #[cfg(target_os = "macos")]
         {
             let backup = peer
                 .data
@@ -142,11 +139,15 @@ pub fn run(a: &mut Engine) -> Result<()> {
                 vec![],
                 true,
             )?;
+            assert!(restored.restore(backup.clone(), 1).is_err());
+            assert!(!restored.data.join("profile.sqlite").exists());
             restored.restore(backup.clone(), 0)?;
             assert!(restored.restore(backup.clone(), 0).is_err());
             restored.unlock(false, 0)?;
             assert!(restored.snapshot()?.identity == previous.identity);
+            assert!(restored.snapshot()?.contacts[0].sid == first.sid);
             restored.lock();
+            assert!(restored.restore(backup.clone(), 0).is_err());
             peer.lock();
             peer.unlock(false, 0)?;
             assert!(fs::read(&backup).unwrap() == saved);

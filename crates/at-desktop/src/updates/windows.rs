@@ -67,7 +67,12 @@ fn extract(bytes: &[u8], stage: &Path, version: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn replace(root: &Path, stage: &Path, old: &Path) -> io::Result<()> {
+fn replace(
+    root: &Path,
+    stage: &Path,
+    old: &Path,
+    verify: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     // Roll back in reverse order even if a later DLL is held open. Install the EXE last.
     let mut saved = Vec::new();
     let mut placed = Vec::new();
@@ -84,7 +89,7 @@ fn replace(root: &Path, stage: &Path, old: &Path) -> io::Result<()> {
             fs::rename(stage.join(name), &target)?;
             placed.push(name);
         }
-        Ok(())
+        verify()
     })();
     if result.is_err() {
         for name in placed.into_iter().rev() {
@@ -105,9 +110,22 @@ pub(super) fn install(root: &Path, update: &Update, bytes: &[u8]) -> io::Result<
     let backup = tempfile::Builder::new()
         .prefix(".aigis-old-")
         .tempdir_in(root)?;
-    if let Err(e) = replace(root, stage.path(), backup.path()) {
+    // Keep all originals until the final on-disk bytes match the verified payload.
+    let expected = FILES.map(|name| fs::read(stage.path().join(name)).map(|b| sha256(&b)));
+    let verify = || {
+        for (name, hash) in FILES.into_iter().zip(expected) {
+            if hash? != sha256(&fs::read(root.join(name))?) {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+        }
+        Ok(())
+    };
+    if let Err(e) = replace(root, stage.path(), backup.path(), verify) {
         // Leave recoverable originals in place if the OS also prevented a rollback.
-        if backup.path().read_dir()?.next().is_some() {
+        if !matches!(
+            backup.path().read_dir().map(|mut entries| entries.next()),
+            Ok(None)
+        ) {
             let _ = backup.keep();
         }
         return Err(e);
@@ -137,7 +155,15 @@ mod tests {
         }
         fs::create_dir(root.join("data")).unwrap();
         fs::write(root.join("data/account"), "keep").unwrap();
-        assert!(replace(root, &stage, &old).is_err());
+        fs::write(root.join("installed.flag"), "installed").unwrap();
+        assert!(replace(root, &stage, &old, || Ok(())).is_err());
+        fs::write(stage.join("AigisType.exe"), "new").unwrap();
+        assert!(replace(root, &stage, &old, || {
+            assert_eq!(fs::read(root.join("AigisType.exe"))?, b"new");
+            Err(io::ErrorKind::InvalidData.into())
+        })
+        .is_err());
+        assert_eq!(fs::read(root.join("installed.flag")).unwrap(), b"installed");
         for name in FILES {
             assert_eq!(fs::read(root.join(name)).unwrap(), b"original")
         }

@@ -84,6 +84,12 @@ input.search:not([type=checkbox]) { padding: 12px 14px; background: #f7f9f8; bor
 .avatar { background: #176552; color: white; border-radius: 50%; width: 45px; height: 45px; flex-shrink: 0; display: grid; place-items: center; font-size: 19px; }
 li:nth-child(3n+2) .avatar { background: #e9e8f7; color: #665695; }
 li:nth-child(3n) .avatar { background: #f5eddf; color: #936e33; }
+.guide { margin-top: 20px; border-top: 1px solid #dfe9e5; padding: 16px 4px; line-height: 1.65; font-size: 14px; }
+.guide summary { color: #164338; font-weight: 600; cursor: pointer; }
+.guide ol { padding-left: 22px; }
+.guide li { margin: 9px 0; color: var(--muted); }
+.guide b { color: #164338; white-space: nowrap; }
+.unlock-card .migration { font-size: 13px; margin-top: 12px; }
 .details { overflow-wrap: anywhere; font-size: 16px; }
 .details small { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; }
 .arrow { margin-left: auto; color: #518271; font-size: 23px; }

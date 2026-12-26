@@ -319,7 +319,7 @@ fn exclusive(app: &AppHandle, update: &Update, bytes: &[u8]) -> Outcome<()> {
         let path = std::env::current_exe().map_err(|_| INVALID)?;
         #[cfg(windows)]
         if path.file_name().and_then(|s| s.to_str()) != Some("AigisType.exe") {
-            return Err("请从完整的 AigisType 便携目录运行更新。");
+            return Err("请从完整的 AigisType 安装或便携目录运行更新。");
         }
         #[cfg(target_os = "macos")]
         if !path.ends_with("AigisType.app/Contents/MacOS/AigisType") {

@@ -55,7 +55,7 @@ def smoke(exe, shift=False):
         print("PASS release metadata and all three signed packages", "online" if "AT_LIVE_VERIFY" in os.environ else "offline")
     assert b"PASS signed updater:" in result.stdout
     print("PASS signed updater: offline, unchanged, downgrade, channel, architecture, signature, version, cancel and install")
-    if sys.platform == "darwin":
+    if sys.platform == "darwin" or os.environ.get("AT_MEASURE_OPEN"):
         print("PASS profile checkpoint, restore, repeat unlock and no overwrite", "Shift" if shift else "default")
         for line in result.stdout.splitlines():
             if line.startswith((b"OPEN_US ",b"DECRYPT_US ")):
@@ -63,7 +63,9 @@ def smoke(exe, shift=False):
                 timings = json.loads(values)
                 assert len(timings) == 30 and all(isinstance(v,int) and v >= 0 for v in timings)
                 if not shift:
-                    (ROOT / "build/p4/desktop" / (label.decode() + ".json")).write_bytes(values)
+                    out = ROOT / "build/p4/desktop"
+                    out.mkdir(parents=True, exist_ok=True)
+                    (out / (label.decode() + ".json")).write_bytes(values)
 
 
 if __name__ == "__main__":

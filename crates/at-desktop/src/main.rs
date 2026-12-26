@@ -290,12 +290,6 @@ fn hide_main(window: &WebviewWindow) -> tauri::Result<()> {
 #[tauri::command]
 async fn restore_backup(window: WebviewWindow, actor: State<'_, Actor>) -> Result<()> {
     from_main(&window)?;
-    #[cfg(windows)]
-    {
-        let _ = actor;
-        Err("此入口仅用于 Mac 资料库。".into())
-    }
-    #[cfg(target_os = "macos")]
     {
         let epoch = actor
             .gate
@@ -372,8 +366,9 @@ fn window_ready(window: WebviewWindow) -> Result<()> {
         let actor = app.state::<Actor>().inner().clone();
         tauri::async_runtime::spawn(async move {
             updates::smoke::run(&app).await;
-            #[cfg(target_os = "macos")]
-            engine::smoke::measure_open(&app).await;
+            if cfg!(target_os = "macos") || std::env::var_os("AT_MEASURE_OPEN").is_some() {
+                engine::smoke::measure_open(&app).await;
+            }
             if let Err(err) = actor.request(engine::smoke::run).await {
                 eprintln!("Desktop smoke failed: {err}");
                 app.exit(1);
@@ -543,10 +538,21 @@ fn main() {
     #[cfg(target_os = "macos")]
     let root = platform::profile_dir(&profile).expect("macOS user home directory");
     #[cfg(windows)]
-    let root = std::env::current_exe()
-        .expect("executable path")
-        .with_file_name("data")
-        .join(&profile);
+    let root = {
+        let exe = std::env::current_exe().expect("executable path");
+        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        if exe.with_file_name("installed.flag").is_file() {
+            let Some(local) = local.filter(|p| p.is_absolute()) else {
+                return;
+            };
+            if exe.parent() != Some(local.join("Programs/AigisType").as_path()) {
+                return;
+            }
+            local.join("AigisType/data").join(&profile)
+        } else {
+            exe.with_file_name("data").join(&profile)
+        }
+    };
     #[cfg(feature = "ci-smoke")]
     let root = {
         // Never run fixture operations on an existing account or profile.

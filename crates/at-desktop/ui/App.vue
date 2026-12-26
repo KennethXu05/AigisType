@@ -167,7 +167,7 @@ function confirmPair(pair: Pair, same: boolean) {
   })
 }
 async function restoreBackup() {
-  if (!await ask('仅选择来自当前 Mac 用户、仍有原钥匙串项目的备份。旧备份可能恢复已经撤销的会话，恢复后请重新核对联系人。')) return
+  if (!await ask((state.value.macos ? '仅选择当前 Mac 用户的备份，需保留原钥匙串项目。' : '请先退出旧程序。仅选择本机当前 Windows 用户的 profile.sqlite 或升级备份。') + '原文件将保留。旧备份可能恢复已撤销的会话，请重新核对联系人。')) return
   await execute('restore_backup', undefined, () => note('本机备份已验证并恢复，请解锁。'))
 }
 function prepareEdit(contact: Contact) {
@@ -254,8 +254,9 @@ onMounted(async () => {
       <section v-if="!state.unlocked" class="unlock-card">
         <p>{{ state.exists ? '解锁后恢复本机联系人，并继续查看已建立会话的历史密文。' : state.macos ? '创建本机身份和加密资料库。主密钥保存在当前用户的钥匙串中。' : '为当前 Windows 用户创建本机身份和加密资料库。' }}</p>
         <button class="primary" :disabled="busy || !ready" @click="execute('unlock', { create: !state.exists }, () => note('资料库已解锁。'))">{{ state.exists ? '解锁' : '创建资料库' }}</button>
-        <button v-if="state.macos && !state.exists" class="link" :disabled="busy"
-          @click="restoreBackup">从本机加密备份恢复</button>
+        <button v-if="!state.exists" class="link" :disabled="busy"
+          @click="restoreBackup">{{ state.macos ? '从本机加密备份恢复' : '导入便携版资料库或恢复备份' }}</button>
+        <p v-if="!state.exists && !state.macos" class="migration">已有身份？创建前，先从旧目录的 data / 资料库名 中选择 profile.sqlite。请只使用一份活动副本。</p>
       </section>
 
       <section v-else class="contacts">
@@ -343,6 +344,15 @@ onMounted(async () => {
       </section>
 
       <footer v-if="status" class="status" :class="{ failed: error }" role="status">{{ status }}</footer>
+      <details class="guide" :open="ready && !state.exists">
+        <summary>第一次使用 · 和朋友互发测试消息</summary>
+        <ol>
+          <li>各自在自己的电脑上创建身份。一人点「新建配对」发出邀请文件，另一人用「导入文件」保存应答并发回。邀请方再导入应答。</li>
+          <li>通过可信通话核对全部八组安全码。一致才确认，保持双方解锁。由邀请方先发一条测试消息。</li>
+          <li v-if="!state.no_hotkeys">在聊天窗口按 <b>{{ hotkey('K') }}</b> 选人，选中草稿按 <b>{{ hotkey('E') }}</b>。看到成功提示后手动粘贴覆盖，确认只剩 AT2. 密文再发送。聊天软件可读取草稿。</li>
+          <li>收到后{{ state.no_hotkeys ? '用「导入文件」查看密文文件' : '复制完整密文，按住 ' + hotkey('V') + ' 查看，松开隐藏' }}。双方都看过对方的消息后，配对完成。</li>
+        </ol>
+      </details>
     </main>
     <footer v-if="state.unlocked && !state.no_hotkeys" class="hint">
       <template v-if="waitingOnly">

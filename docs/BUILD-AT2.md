@@ -44,7 +44,7 @@ python -B tests/at2_runner.py local build/p2/profile/at-profile.exe build/p4/car
 
 ## macOS 桌面包
 
-互通完成后，每个 Mac 任务调用 [桌面构建脚本](../scripts/build_macos.py)。脚本检查原生库摘要，测试 AppKit、WebView、临时签名升级和资料库恢复，关闭测试入口后构建应用，验证签名、架构、依赖、解包启动与 DMG 只读挂载。`desktop-macos-<架构>-<尝试次数>` 产物包含 ZIP、DMG、更新归档、性能记录和校验文件。请从 [预发布页](https://github.com/KennethXu05/AigisType/releases/tag/v0.4.1-beta) 获取长期下载链接。Mac 应用使用临时平台签名。Windows 在一台 x64 运行器中额外运行 [便携版构建](../scripts/build_windows_ci.py)。两种桌面均验证一次性签名密钥、错误架构、拒绝降级、取消和实际文件替换。普通构建只有更新公钥。
+互通完成后，每个 Mac 任务调用 [桌面构建脚本](../scripts/build_macos.py)。脚本检查原生库摘要，测试 AppKit、WebView、临时签名升级和资料库恢复，关闭测试入口后构建应用，验证签名、架构、依赖、解包启动与 DMG 只读挂载。`desktop-macos-<架构>-<尝试次数>` 产物包含 ZIP、DMG、更新归档、性能记录和校验文件。请从 [预发布页](https://github.com/KennethXu05/AigisType/releases/tag/v0.4.2-beta) 获取长期下载链接。Mac 应用使用临时平台签名。Windows 在一台 x64 运行器中额外运行 [Windows 构建](../scripts/build_windows_ci.py)。使用固定摘要的 NSIS 3.13 生成当前用户安装包。在临时运行器验证全新安装、逐文件一致性、修复、运行中拒绝覆盖、启动与空闲采样、卸载和数据保留。两种桌面均验证一次性签名密钥、错误架构、拒绝降级、取消和实际文件替换。普通构建只有更新公钥。
 
 ## 测试版更新发布
 

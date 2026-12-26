@@ -35,7 +35,13 @@ def collect():
         installer = (f"AigisType-v{VERSION}-preview-Windows-x64-portable.zip" if arch == "win"
                      else f"AigisType-macOS-{arch}.dmg")
         payload = payload_name(arch)
-        for name in (installer, payload):
+        files = [installer, payload]
+        if arch == "win":
+            setup = f"AigisType-v{VERSION}-beta-Windows-x64-Setup.exe"
+            files.append(setup)
+            with (folder / setup).open("rb") as binary:
+                require(binary.read(2) == b"MZ")
+        for name in files:
             file = folder / name
             require(file.is_file() and not file.is_symlink() and 0 < file.stat().st_size <= 128*1024*1024)
             require(digest(file) == checks[name])
@@ -71,7 +77,7 @@ def sign_outputs():
     path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+"\n", encoding="utf8")
     sign(path, VERSION)
     files = sorted(OUTPUT.iterdir())
-    require(len(files) == 11)
+    require(len(files) == 12)
     (OUTPUT / "SHA256.txt").write_text("".join(f"{digest(p)}  {p.name}\n" for p in files), encoding="ascii")
     links = f"{BASE}/releases/download/{TAG}"
     (ROOT / "build/notes.md").write_text(f"""## Windows 与 macOS 测试版
@@ -82,13 +88,14 @@ def sign_outputs():
 
 | 适用系统 | 文件 |
 | --- | --- |
+| Windows 11 x64 | [当前用户安装版 EXE]({links}/AigisType-v{VERSION}-beta-Windows-x64-Setup.exe) |
 | Windows 11 x64 | [便携版 ZIP]({links}/AigisType-v{VERSION}-preview-Windows-x64-portable.zip) |
 | macOS 15+ · Apple Silicon | [M 系列 DMG]({links}/AigisType-macOS-arm64.dmg) |
 | macOS 15+ · Intel | [Intel DMG]({links}/AigisType-macOS-x86_64.dmg) |
 
 [核对 SHA-256]({links}/SHA256.txt) · [Windows 操作与迁移]({BASE}/blob/{TAG}/docs/p35-quickstart.md) · [Mac 操作与权限]({BASE}/blob/{TAG}/docs/macOS-preview.md) · [自动测试]({BASE}/actions/runs/{os.environ['BUILD_RUN']})
 
-0.4.0 及更早的用户需手动升级一次。先退出所有实例并备份。Windows 保留原 data 目录，Mac 保留原资料库和钥匙串。请下载上表对应的安装包，其他 tar.gz、签名和清单供更新器使用。
+0.4.0 及更早的用户需手动升级一次。先退出所有实例并备份。Windows 便携版保留原 data 目录，Mac 保留原资料库和钥匙串。请下载上表对应的安装包，其他 tar.gz、签名和清单供更新器使用。
 
 自动检查默认开启，可以从托盘或菜单栏关闭。检查会访问 GitHub 公开版本信息，不上传身份或聊天数据。请仅用测试身份和非敏感消息。聊天软件仍可读取发送前的草稿。
 

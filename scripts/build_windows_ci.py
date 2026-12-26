@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 from build_p3 import package
+import windows_setup
 from desktop_env import DESKTOP
 from verify_p4 import OUT, NATIVE, RELEASE, ROOT, windows_compiler, require, sha
 
@@ -45,6 +46,7 @@ def main():
         run("cargo", "clippy", *flags, "--all-targets", "--features", "ci-smoke", "--", "-D", "warnings")
         run("cargo", "test", *flags)
         run("cargo", "build", *flags, "--features", "ci-smoke")
+        os.environ["AT_MEASURE_OPEN"] = "1"
         run(sys.executable, "-B", "tests/p43_launch.py", binary, cwd=ROOT)
         smoke = sha(binary)
         run("cargo", "build", *flags)
@@ -53,6 +55,9 @@ def main():
         version = json.loads((DESKTOP / "tauri.conf.json").read_text("utf8"))["version"]
         dest = OUT / "windows-upload"
         dest.mkdir()
+        installer = windows_setup.build(version)
+        windows_setup.verify(installer, version, dest)
+        shutil.copyfile(installer, dest / installer.name)
         for file in (OUT / f"windows-{version}").iterdir():
             if file.is_file() and file.name.endswith((".zip", ".tar.gz", "SHA256.txt")):
                 shutil.copyfile(file, dest / file.name)
