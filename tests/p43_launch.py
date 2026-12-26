@@ -19,15 +19,18 @@ def scratch():
     try:
         yield folder.name
     finally:
-        # WebView2 can retain a cache handle briefly after its parent exits.
-        for attempt in range(31):
+        # WebView2 may still hold handles or recreate Code Cache during shutdown.
+        # Retry only transient Windows failures in this invocation's scratch tree.
+        deadline = time.monotonic() + 20
+        while True:
             try:
                 folder.cleanup()
                 break
-            except PermissionError:
-                if os.name != "nt" or attempt == 30:
+            except OSError as error:
+                if (os.name != "nt" or getattr(error, "winerror", None) not in (5, 32, 33, 145)
+                        or time.monotonic() >= deadline):
                     raise
-                time.sleep(.2)
+                time.sleep(.4)
 
 
 def smoke(exe, shift=False):
