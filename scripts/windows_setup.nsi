@@ -5,7 +5,6 @@ ManifestSupportedOS all
 !include "x64.nsh"
 !include "WinVer.nsh"
 !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AigisType"
-!define EXE "AigisType.exe"
 !getdllversion "${SOURCE}\AigisType.exe" ProductVer_
 Name "AigisType ${VERSION} beta"
 OutFile "${OUTPUT}"
@@ -54,10 +53,16 @@ Section "AigisType"
   IfFileExists "$INSTDIR\*.*" invalidSetup install
   existing:
   IfFileExists "$INSTDIR\AigisType.exe" 0 install
+  ClearErrors
   GetDLLVersion "$INSTDIR\AigisType.exe" $1 $2
   IfErrors invalidSetup
-  IntCmpU $1 ${ProductVer_1} 0 install invalidSetup
-  IntCmpU $2 ${ProductVer_2} install install invalidSetup
+  ; GetDLLVersion returns packed DWORDs, !getdllversion defines four WORDs.
+  IntOp $3 ${ProductVer_1} << 16
+  IntOp $3 $3 | ${ProductVer_2}
+  IntOp $4 ${ProductVer_3} << 16
+  IntOp $4 $4 | ${ProductVer_4}
+  IntCmpU $1 $3 0 install invalidSetup
+  IntCmpU $2 $4 install install invalidSetup
   invalidSetup:
     MessageBox MB_ICONSTOP|MB_OK "$(invalid)" /SD IDOK
     SetErrorLevel 3
