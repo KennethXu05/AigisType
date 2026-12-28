@@ -25,6 +25,12 @@ const aliasEdit = ref('')
 const pinnedEdit = ref(false)
 const groupsEdit = ref('')
 const search = ref('')
+const recipient = ref<ContactRow | null>(null)
+const editor = ref<HTMLTextAreaElement | null>(null)
+const bytes = ref(0)
+const composing = ref(false)
+const fileMode = computed(() => bytes.value > 1060)
+const canWrite = computed(() => !busy.value && !composing.value && bytes.value > 0 && bytes.value <= 32768)
 let touched = -Infinity
 let refreshId = 0
 let viewId: number | null = null
@@ -38,6 +44,8 @@ const hotkey = (key: string) => state.value.macos
   ? (key === 'D' ? '⌃' : '') + '⌥' + (state.value.shift ? '⇧' : '') + '⌘' + key
   : 'Ctrl+Alt+' + (state.value.shift ? 'Shift+' : '') + key
 const established = computed(() => state.value.contacts.filter(contact => contact.active))
+const externalAvailable = computed(() => !state.value.no_hotkeys && !state.value.conflicts.includes('E')
+  && (!state.value.macos || state.value.accessibility))
 // Waiting rows are display-only. The backend only accepts actual send targets.
 const rows = computed<ContactRow[]>(() => {
   const { contacts, pending } = state.value
@@ -65,7 +73,11 @@ const filtered = computed(() => {
 })
 const stateNames: Record<string, string> = { CHECK_A: '待核对', CHECK_B: '待核对', READY_A: '可发首条消息', WAIT_FIRST_B: '等待查看首条密文', WAIT_REPLY_A: '等待对方回复' }
 
-function note(text: string, failed = false) { status.value = text; error.value = failed }
+function note(text: string, failed = false) {
+  status.value = text
+  error.value = failed
+  if (text) void nextTick(() => document.querySelector('main')?.scrollTo(0, 0))
+}
 function report(problem: unknown) { note(typeof problem === 'string' ? problem : '操作失败，请重试。', true) }
 
 async function refresh() {
@@ -75,9 +87,15 @@ async function refresh() {
   state.value = value
   ready.value = true
   if (!value.unlocked) clearPrivate()
+  else if (recipient.value && !value.contacts.some(c =>
+    c.sid === recipient.value?.sid && c.revision === recipient.value.revision)) {
+    discard()
+    note('会话已变化，草稿已清除。请重新选择收件人。', true)
+  }
 }
 
 function clearPrivate() {
+  discard()
   preview.value = null
   invite.value = null
   aliases.value = {}
@@ -89,6 +107,50 @@ function clearPrivate() {
   search.value = ''
   endHold()
   resolveConfirm(false)
+}
+
+// Keep the draft only in the textarea, never in snapshots or global events.
+function discard() {
+  if (editor.value) editor.value.value = ''
+  bytes.value = 0
+  composing.value = false
+  recipient.value = null
+}
+function writeTo(contact: ContactRow) {
+  if (busy.value || contact.waiting) return
+  edit.value = null
+  note('')
+  recipient.value = contact
+  void nextTick(() => editor.value?.focus())
+}
+function countDraft() {
+  bytes.value = new TextEncoder().encode(editor.value?.value ?? '').length
+  note('')
+  touch()
+}
+function back() {
+  if (busy.value) return
+  discard()
+  note('')
+}
+async function encryptDraft() {
+  const target = recipient.value
+  if (!target || !editor.value || !canWrite.value) return
+  busy.value = true
+  note('')
+  try {
+    const result = await invoke<string>('compose_message', {
+      sid: target.sid, revision: target.revision, body: editor.value.value,
+    })
+    if (target !== recipient.value) return
+    // Recreate the control so undo cannot restore the previous message.
+    discard()
+    search.value = ''
+    note(result + '。请核对收件人「' + target.label + '」后手动发送。')
+    softRefresh()
+  } catch (problem) {
+    if (target === recipient.value) { report(problem); softRefresh() }
+  } finally { busy.value = false }
 }
 
 function softRefresh() { void refresh().catch(report) }
@@ -127,6 +189,7 @@ function resolveConfirm(accepted: boolean) {
 
 async function closeContacts() {
   if (busy.value) return
+  if (recipient.value) back()
   search.value = ''
   edit.value = null
   await invoke('hide_contacts').catch(report)
@@ -233,7 +296,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="shell" @pointerdown="touch" @keydown="touch" @keydown.esc="!$event.isComposing && !modal?.open && closeContacts()">
+  <div class="shell" @pointerdown="touch" @keydown="touch" @keydown.esc="!$event.isComposing && !modal?.open && (recipient ? back() : closeContacts())">
     <header>
       <svg width="32" height="38" viewBox="0 0 32 38" aria-hidden="true">
         <path d="M16 1 31 7v11q0 11-15 19Q1 29 1 18V7Z" fill="#c4efda"/>
@@ -241,15 +304,16 @@ onMounted(async () => {
       </svg>
       <strong>AigisType</strong>
       <span class="profile-name" :title="state.profile">{{ state.profile }}</span>
-      <button v-if="state.unlocked" class="lock" @click="execute('lock')">
+      <button v-if="state.unlocked" class="lock" @click="discard(); invoke('lock').catch(report)">
         <svg width="17" height="19" viewBox="0 0 18 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
           <rect x="2" y="8" width="14" height="11" rx="2"/><path d="M5 8V5a4 4 0 0 1 8 0v3"/>
         </svg>锁定
       </button>
     </header>
     <main>
-      <div v-if="state.conflicts.length" role="status" class="warning">被占用的快捷键：{{ state.conflicts.map(hotkey).join('、') }}。仍可通过窗口导入文件。</div>
-      <div v-if="state.no_hotkeys" class="warning">此实例未注册全局快捷键，可通过文件导入查看。</div>
+      <div v-if="!recipient && state.conflicts.length" role="status" class="warning">被占用的快捷键：{{ state.conflicts.map(hotkey).join('、') }}。仍可点「写消息」。</div>
+      <div v-if="!recipient && state.no_hotkeys" class="warning">未注册全局快捷键，仍可写消息和导入文件。</div>
+      <div v-if="status" class="status" :class="{ failed: error }" role="status">{{ status }}</div>
 
       <section v-if="!state.unlocked" class="unlock-card">
         <p>{{ state.exists ? '解锁后恢复本机联系人，并继续查看已建立会话的历史密文。' : state.macos ? '创建本机身份和加密资料库。主密钥保存在当前用户的钥匙串中。' : '为当前 Windows 用户创建本机身份和加密资料库。' }}</p>
@@ -259,6 +323,28 @@ onMounted(async () => {
         <p v-if="!state.exists && !state.macos" class="migration">已有身份？创建前，先从旧目录的 data / 资料库名 中选择 profile.sqlite。请只使用一份活动副本。</p>
       </section>
 
+      <section v-else-if="recipient" class="composer">
+        <div class="section-head">
+          <h1>写消息</h1>
+          <button class="link" :disabled="busy" @click="back">{{ bytes ? '清空并返回' : '返回联系人' }}</button>
+        </div>
+        <div class="address">
+          <span class="avatar">{{ Array.from(recipient.label)[0] }}</span>
+          <span class="details"><strong>{{ recipient.label }}</strong>
+            <small>指纹末尾 {{ recipient.fingerprint }}</small>
+          </span>
+        </div>
+        <label for="message" class="field-label">消息正文</label>
+        <textarea id="message" ref="editor" :readonly="busy" rows="7" spellcheck="false" autocomplete="off"
+          autocapitalize="off" autocorrect="off" placeholder="在这里输入消息，按回车换行"
+          @input="countDraft" @compositionstart="composing = true" @compositionend="composing = false; countDraft()"></textarea>
+        <div class="counter" :class="{ over: bytes > 32768 }">
+          <span>{{ bytes > 32768 ? '消息过长，请分段' : fileMode ? '长消息将保存为 .aigis 文件' : '仅复制加密后的内容' }}</span>
+          <span>{{ bytes.toLocaleString() }} / 32,768 字节</span>
+        </div>
+        <button class="primary" :disabled="!canWrite" @click="encryptDraft">{{ busy ? '处理中…' : fileMode ? '加密并保存文件' : '加密并复制' }}</button>
+        <p>请自行{{ fileMode ? '将密文文件发给对方' : '到聊天窗口粘贴密文，确认以 AT2. 开头后发送' }}。加密成功、返回、关闭或锁定会清空草稿。</p>
+      </section>
       <section v-else class="contacts">
         <div class="section-head">
           <h1>联系人</h1>
@@ -268,7 +354,7 @@ onMounted(async () => {
         </div>
         <section v-if="state.macos" class="mac-tools" aria-label="Mac 快捷操作">
           <div v-if="!state.no_hotkeys && !state.accessibility" class="warning">
-            框选加密和查看需要辅助功能权限。请在系统设置的“隐私与安全性”中允许 AigisType。
+            可直接点「写消息」。只有读取其他应用的选区才需要辅助功能权限。
             <button class="link" :disabled="busy" @click="execute('request_accessibility')">请求授权</button>
           </div>
           <div class="row">
@@ -311,8 +397,8 @@ onMounted(async () => {
             </div>
           </template>
           <template v-else>
-            <p v-if="pair.state === 'READY_A'">在下方选择待确认联系人后，回到聊天框加密首条消息。</p>
-            <p v-else-if="pair.state === 'WAIT_FIRST_B'">复制对方发来的完整 AT2. 密文，按住 <kbd>{{ hotkey('V') }}</kbd> 查看。成功读到原文后即可选择下方联系人回复。</p>
+            <p v-if="pair.state === 'READY_A'">点下方联系人的「写消息」，加密第一条测试消息。</p>
+            <p v-else-if="pair.state === 'WAIT_FIRST_B'">复制对方发来的完整 AT2. 密文，按住 <kbd>{{ state.macos ? '查看剪贴板密文' : hotkey('V') }}</kbd> 查看。读到原文后可点「写消息」回复。</p>
             <p v-else>复制对方回复的完整 AT2. 密文，按住 <kbd>{{ hotkey('V') }}</kbd> 查看并完成配对。</p>
             <button class="quiet" :disabled="busy" @click="confirmPair(pair, false)">取消配对</button>
           </template>
@@ -322,7 +408,7 @@ onMounted(async () => {
         <p v-if="!filtered.length" class="empty">{{ rows.length ? '没有匹配的联系人。' : '新建配对或导入邀请后，在这里选择收件人。' }}</p>
         <ul class="contact-list">
           <li v-for="contact in filtered" :key="contact.sid">
-            <button class="contact" :disabled="busy || contact.waiting" @click="choose(contact)" :title="contact.waiting ? contact.hint : '本次加密给 ' + contact.label">
+            <button class="contact" :disabled="busy || contact.waiting" @click="externalAvailable ? choose(contact) : writeTo(contact)" :title="contact.waiting ? contact.hint : (externalAvailable ? '框选加密给 ' : '写消息给 ') + contact.label">
               <span class="avatar">{{ Array.from(contact.alias || contact.label)[0] }}</span>
               <span class="details"><strong>{{ contact.label }}</strong>
                 <small>{{ contact.active ? '指纹末尾 ' + contact.fingerprint : contact.hint }}{{ contact.pinned ? ' · 置顶' : '' }}</small>
@@ -330,6 +416,7 @@ onMounted(async () => {
               </span>
               <span v-if="!contact.waiting" class="arrow" aria-hidden="true">›</span>
             </button>
+            <button v-if="!contact.waiting" class="quiet write" :disabled="busy" :aria-label="'写消息给 ' + contact.label" @click="writeTo(contact)">写消息</button>
             <button v-if="contact.active" class="more" :aria-label="'编辑 ' + contact.label" title="编辑联系人" @click="prepareEdit(contact)">···</button>
           </li>
         </ul>
@@ -343,26 +430,26 @@ onMounted(async () => {
         </article>
       </section>
 
-      <footer v-if="status" class="status" :class="{ failed: error }" role="status">{{ status }}</footer>
-      <details class="guide" :open="ready && !state.exists">
+      <details v-if="!recipient" class="guide" :open="ready && !state.exists">
         <summary>第一次使用 · 和朋友互发测试消息</summary>
         <ol>
           <li>各自在自己的电脑上创建身份。一人点「新建配对」发出邀请文件，另一人用「导入文件」保存应答并发回。邀请方再导入应答。</li>
           <li>通过可信通话核对全部八组安全码。一致才确认，保持双方解锁。由邀请方先发一条测试消息。</li>
-          <li v-if="!state.no_hotkeys">在聊天窗口按 <b>{{ hotkey('K') }}</b> 选人，选中草稿按 <b>{{ hotkey('E') }}</b>。看到成功提示后手动粘贴覆盖，确认只剩 AT2. 密文再发送。聊天软件可读取草稿。</li>
+          <li>点联系人旁的「写消息」，输入后点「加密并复制」。到聊天窗口粘贴，确认只剩 AT2. 密文再发送。长消息请发送保存的密文文件。</li>
+          <li v-if="externalAvailable">也可在聊天窗口按 <b>{{ hotkey('K') }}</b> 选人，选中草稿按 <b>{{ hotkey('E') }}</b>。看到成功提示后手动粘贴覆盖。聊天软件可读取草稿。</li>
           <li>收到后{{ state.no_hotkeys ? '用「导入文件」查看密文文件' : '复制完整密文，按住 ' + hotkey('V') + ' 查看，松开隐藏' }}。双方都看过对方的消息后，配对完成。</li>
         </ol>
       </details>
     </main>
-    <footer v-if="state.unlocked && !state.no_hotkeys" class="hint">
+    <footer v-if="state.unlocked && !recipient && externalAvailable" class="hint">
       <template v-if="waitingOnly">
         <strong>等待查看对方的第一条密文</strong>
         <span>框选密文按住 <kbd>{{ hotkey('D') }}</kbd>，或复制后按住 <kbd>{{ hotkey('V') }}</kbd></span>
       </template>
       <template v-else>
-      <strong>点击联系人后自动收起</strong>
-      <span>在聊天框选中文字，按 <kbd>{{ hotkey('E') }}</kbd> 加密并复制</span>
-      <small>本次有效 · 粘贴覆盖原文后再发送</small>
+      <strong>点「写消息」在 AigisType 内输入</strong>
+      <span>点联系人姓名可收起窗口，回到聊天框选中文字</span>
+      <small>按 <kbd>{{ hotkey('E') }}</kbd> 加密并复制，手动粘贴覆盖</small>
       </template>
     </footer>
 

@@ -352,8 +352,11 @@ impl Engine {
     }
 
     pub fn lock(&mut self) {
+        // Invalidate open save dialogs even on automatic idle locks.
+        if self.gate.unlocked.swap(false, Ordering::AcqRel) {
+            self.gate.lock_epoch.fetch_add(1, Ordering::AcqRel);
+        }
         self.outbound.reset(None);
-        self.gate.unlocked.store(false, Ordering::Release);
         view::clear_all(&self.app, &self.gate);
         #[cfg(target_os = "macos")]
         let _ = self.app.run_on_main_thread(crate::popup::hide);
@@ -661,7 +664,7 @@ impl Engine {
         self.touch()?;
         #[cfg(target_os = "macos")]
         if !platform::accessibility() {
-            return Err("请先在系统设置中允许 AigisType 使用辅助功能，再选择收件人。".into());
+            return Err("框选需要辅助功能权限，也可直接点「写消息」。".into());
         }
         if self.no_hotkeys || self.conflicts.iter().any(|k| k == "E") {
             return Err("加密快捷键不可用，请先解决冲突。".into());
@@ -674,6 +677,27 @@ impl Engine {
             .ok_or("会话已变化，请重新选择。")?;
         self.outbound.arm(target, contact.label);
         Ok(())
+    }
+
+    pub fn compose(
+        &mut self,
+        target: Target,
+        text: SecretText,
+        output: Option<PathBuf>,
+        owner: isize,
+        version: u32,
+        epoch: u32,
+    ) -> Result<String> {
+        let gate = self.gate.clone();
+        let valid = || {
+            gate.unlocked.load(Ordering::Acquire)
+                && gate.lock_epoch.load(Ordering::Acquire) == epoch
+        };
+        if !valid() {
+            return Err("资料库已锁定，请重新操作。".into());
+        }
+        self.outbound.reset(None);
+        self.send(target, text, output, owner, version, valid)
     }
 
     pub fn send(

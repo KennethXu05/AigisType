@@ -104,3 +104,12 @@ dialog h2 { margin: 0; }
 dialog p { margin: 10px 0 17px; }
 dialog::backdrop { background: #122d265e; }
 dialog .row { justify-content: flex-end; }
+.status { margin: 0 0 14px; }
+.write { color: var(--green); border-color: #98c6b3; flex-shrink: 0; margin-right: 6px; }
+.address { display: flex; align-items: center; gap: 13px; background: #eef7f2; border-radius: 10px; padding: 14px; margin: 17px 0; }
+.details { min-width: 0; }
+.composer textarea { display: block; resize: vertical; min-height: 92px; height: clamp(98px, 31vh, 340px); font-size: 16px; line-height: 1.6; }
+.composer .primary { width: 100%; padding: 11px; font-size: 15px; }
+.counter { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; font-size: 12px; color: var(--muted); margin: 7px 0 16px; font-variant-numeric: tabular-nums; }
+.counter.over { color: #9c362a; }
+.composer p { font-size: 13px; color: var(--muted); line-height: 1.6; margin: 12px 0 0; }

@@ -254,6 +254,42 @@ async fn revoke(
 }
 
 #[tauri::command]
+async fn compose_message(
+    window: WebviewWindow,
+    actor: State<'_, Actor>,
+    sid: String,
+    revision: u64,
+    body: String,
+) -> Result<String> {
+    use std::sync::atomic::Ordering;
+    let text = engine::SecretText::new(body);
+    from_main(&window)?;
+    let gate = actor.gate.clone();
+    let epoch = gate.lock_epoch.load(Ordering::Acquire);
+    if !gate.unlocked.load(Ordering::Acquire) {
+        return Err("请先解锁。".into());
+    }
+    let target = at_store::Target {
+        sid: engine::id(&sid)?,
+        revision,
+    };
+    let owner = platform::owner(&window).map_err(|_| "联系人窗口不可用")?;
+    let version = platform::clipboard_version();
+    let output = if engine::choose_file(text.as_str())? {
+        Some(
+            pick(window, Some("AigisType.aigis"))
+                .await?
+                .ok_or("已取消保存，未生成密文。")?,
+        )
+    } else {
+        None
+    };
+    actor
+        .request(move |engine| engine.compose(target, text, output, owner, version, epoch))
+        .await
+}
+
+#[tauri::command]
 async fn select_recipient(
     window: WebviewWindow,
     actor: State<'_, Actor>,
@@ -583,6 +619,7 @@ fn main() {
             confirm,
             rename,
             revoke,
+            compose_message,
             select_recipient,
             hide_contacts,
             begin_file_view,

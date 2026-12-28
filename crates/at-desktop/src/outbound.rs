@@ -101,7 +101,7 @@ fn draft(actor: &Actor, focus: platform::Focus) -> Result<SecretText> {
         Ok(Err(TooLong)) => Err("选区过长，最多 32,768 字节".into()),
         Ok(Err(FocusChanged)) => Err("焦点已变化，请重新框选".into()),
         Ok(Err(Unsupported | Provider | Format)) => {
-            Err("无法读取此输入框，请换用支持的输入框".into())
+            Err("无法读取选区，请在联系人旁点「写消息」".into())
         }
         _ => Err("选区读取超时，请重新框选".into()),
     }

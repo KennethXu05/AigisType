@@ -5,13 +5,36 @@ fn exchange(a: &mut Engine, b: &mut Engine, sid: SessionId, file: &str) -> Resul
     let target = a.profile.target(sid).map_err(pp)?;
     let body = format!(" {file} 👋\r\n{}\n ", "明天".repeat(220));
     let path = a.data.join(file);
-    a.send(
+    let epoch = a.gate.lock_epoch.load(Ordering::Acquire);
+    for (recipient, generation) in [
+        (target, epoch.wrapping_sub(1)),
+        (
+            Target {
+                revision: target.revision + 1,
+                ..target
+            },
+            epoch,
+        ),
+    ] {
+        assert!(a
+            .compose(
+                recipient,
+                SecretText::new(body.clone()),
+                Some(path.clone()),
+                0,
+                0,
+                generation
+            )
+            .is_err());
+        assert!(!path.exists());
+    }
+    a.compose(
         target,
         SecretText::new(body.clone()),
         Some(path.clone()),
         0,
         0,
-        || true,
+        epoch,
     )?;
     assert_eq!(b.stage_file(path)?.kind, "direct");
     let packet = &b.staged.as_ref().unwrap().bytes;
@@ -75,6 +98,11 @@ fn measure_decrypt(a: &mut Engine, b: &mut Engine, sid: SessionId) -> Result<()>
 }
 
 pub fn run(a: &mut Engine) -> Result<()> {
+    assert!(choose_file("").is_err());
+    assert!(!choose_file(&"a".repeat(1060))?);
+    assert!(choose_file(&"a".repeat(1061))?);
+    assert!(choose_file(&"👋".repeat(8192))?);
+    assert!(choose_file(&"👋".repeat(8193)).is_err());
     let initial = a.snapshot()?;
     assert!(!initial.exists && !initial.unlocked);
     assert_eq!(initial.macos, cfg!(target_os = "macos"));
@@ -124,7 +152,8 @@ pub fn run(a: &mut Engine) -> Result<()> {
         assert!(peer
             .new_invite(peer.data.join("locked.aigis"), None)
             .is_err());
-        peer.unlock(false, 0)?;
+        assert_eq!(peer.gate.lock_epoch.load(Ordering::Acquire), 1);
+        peer.unlock(false, 1)?;
         {
             let backup = peer
                 .data
@@ -149,7 +178,7 @@ pub fn run(a: &mut Engine) -> Result<()> {
             restored.lock();
             assert!(restored.restore(backup.clone(), 0).is_err());
             peer.lock();
-            peer.unlock(false, 0)?;
+            peer.unlock(false, 2)?;
             assert!(fs::read(&backup).unwrap() == saved);
         }
         let fresh = peer.snapshot()?;
