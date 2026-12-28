@@ -13,7 +13,7 @@ python -B tests/at2_exchange_rejection.py build/p4/cargo/release/at-profile.exe
 python -B tests/at2_runner.py local build/p4/cargo/release/at-profile.exe
 ```
 
-已安装依赖后从第二条开始。Windows 上已有项目内 Rust 离线归档、PATH 中没有 Cargo 时会使用项目的 Rust 工具链。也可以使用 rustup 的 GNU x64 工具链。macOS 使用对应架构的原生工具链、Xcode 16.4 和虚拟环境中的 Python 构建工具，命令去掉 `.exe`。macOS 资料库测试会在默认 Keychain 中创建合成主密钥项，仅在隔离的临时测试账号或一次性运行器中执行。删除测试目录不会删除 Keychain 项。
+已安装依赖后从第二条开始。Windows 上已有项目内 Rust 离线归档、PATH 中没有 Cargo 时会使用项目的 Rust 工具链。也可以使用 rustup 的 GNU x64 工具链。macOS 使用对应架构的原生工具链、Xcode（Apple Silicon 使用 26.6，Intel 使用 16.4）和虚拟环境中的 Python 构建工具，命令去掉 `.exe`。macOS 资料库测试会在默认 Keychain 中创建合成主密钥项，仅在隔离的临时测试账号或一次性运行器中执行。删除测试目录不会删除 Keychain 项。
 
 初次构建如缺少归档，会下载到 `third_party/`，校验 SHA-256 后再使用。原生源码在临时目录解开，Windows 使用独立的 w64devkit 2.12.1。无需原 Windows 开发机的私有工具 ZIP。构建输入如下。
 
@@ -36,7 +36,7 @@ python -B tests/at2_runner.py local build/p2/profile/at-profile.exe build/p4/car
 
 ## 跨运行器流程
 
-[工作流](../.github/workflows/at2.yml)并行运行四个任务。Windows x64 分别与 macOS 15 Apple Silicon 和 Intel 配成两组，独立完成六阶段交换。macOS 使用[镜像内的 Xcode](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md) 和一次性 Keychain。普通任务仅需只读代码和 Actions 权限，无发布凭据。构建产物及摘要保留 7 天，测试报文保留 1 天。公开仓库的测试工件应按公开信息处理。
+[工作流](../.github/workflows/at2.yml)并行运行四个任务。Windows x64 分别与 macOS 26 Apple Silicon 和 macOS 15 Intel 配成两组，独立完成六阶段交换。macOS 使用[镜像内的 Xcode](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md) 和一次性 Keychain，两种架构的部署目标均为 macOS 15.0。普通任务仅需只读代码和 Actions 权限，无发布凭据。构建产物及摘要保留 7 天，测试报文保留 1 天。公开仓库的测试工件应按公开信息处理。
 
 每台机器维持邀请方 A 和应答方 B 两个独立进程，在两条不同会话中分别承担这两种角色。两边先交换 INIT，再交换 RESP，再核对 h、SID、全部八组安全码。每条会话中 A 发首条、B 查看后回复、A 查看后激活。两种邀请方向并行执行。双方重启解锁后，再通过第六步 `resumed` 各发一条新密文，核对会话、方向和新 nonce，验证串线拒绝及新旧正文交替查看。测试对发送端检查 nonce 更新，接收端仍可重复查看合法旧包。短文本用 AT2 编码，文件在测试信封中使用 Base64，进入程序前还原二进制。每端独立生成测试正文并在本机核对解密摘要。身份库、私钥、共享秘密、草稿和明文日志不进入工件。
 

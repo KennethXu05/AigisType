@@ -19,7 +19,7 @@ jobs:
             rust: 1.100.1-x86_64-pc-windows-gnu
             arch: X64
             pair: arm64
-          - os: macos-15
+          - os: macos-26
             rust: 1.100.1-aarch64-apple-darwin
             arch: ARM64
             pair: arm64
@@ -54,7 +54,10 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          echo "DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer" >> "$GITHUB_ENV"
+          xcode=16.4
+          if [[ "$RUNNER_ARCH" == ARM64 ]]; then xcode=26.6; fi
+          echo "DEVELOPER_DIR=/Applications/Xcode_${xcode}.app/Contents/Developer" >> "$GITHUB_ENV"
+          echo "MACOSX_DEPLOYMENT_TARGET=15.0" >> "$GITHUB_ENV"
           keychain="$RUNNER_TEMP/at2.keychain-db"
           password="$(openssl rand -hex 32)"
           security create-keychain -p "$password" "$keychain"
