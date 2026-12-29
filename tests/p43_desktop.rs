@@ -106,20 +106,30 @@ pub fn run(a: &mut Engine) -> Result<()> {
     let initial = a.snapshot()?;
     assert!(!initial.exists && !initial.unlocked);
     assert_eq!(initial.macos, cfg!(target_os = "macos"));
-    if !initial.no_hotkeys {
+    if !initial.hotkeys.no_hotkeys {
         assert!(
-            initial.conflicts.is_empty(),
+            initial.hotkeys.conflicts.is_empty(),
             "shortcut conflict in isolated runner"
         );
     }
+    let handle = a.app.clone();
+    let shortcuts = handle.state::<crate::hotkeys::Hotkeys>();
+    let mut edited = initial.hotkeys.keys;
+    edited.swap(0, 1);
+    edited[3] = crate::hotkeys::Chord {
+        key: b'J',
+        mods: 15,
+    };
+    shortcuts.save(&a.app, edited)?;
+    assert_eq!(a.snapshot()?.hotkeys.keys, edited);
+    shortcuts.save(&a.app, initial.hotkeys.keys)?;
+    assert_eq!(a.snapshot()?.hotkeys.keys, initial.hotkeys.keys);
+    println!("PASS shortcut swap, rebind and restore");
     let mut b = Engine::new(
         a.data.join("peer"),
         Arc::default(),
         Arc::default(),
         a.app.clone(),
-        false,
-        vec![],
-        true,
     )?;
     a.unlock(true, 0)?;
     b.unlock(true, 0)?;
@@ -164,9 +174,6 @@ pub fn run(a: &mut Engine) -> Result<()> {
                 Arc::default(),
                 Arc::default(),
                 peer.app.clone(),
-                false,
-                vec![],
-                true,
             )?;
             assert!(restored.restore(backup.clone(), 1).is_err());
             assert!(!restored.data.join("profile.sqlite").exists());

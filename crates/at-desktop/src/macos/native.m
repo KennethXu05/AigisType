@@ -7,6 +7,7 @@
 typedef struct { intptr_t window, element, pid; } ATFocus;
 static _Atomic(intptr_t) mainWindow;
 static atomic_bool mainKey;
+static _Atomic(intptr_t) activation = 1;
 
 bool at_trusted(bool prompt) {
     if (!prompt) return AXIsProcessTrusted();
@@ -67,6 +68,34 @@ static bool capture(ATFocus *out, id __autoreleasing *selected) {
 
 bool at_focus(ATFocus *out) {
     @autoreleasepool { return capture(out, NULL); }
+}
+
+// Only for an explicit clipboard hold when AX cannot identify the focused
+// element. No screenshots, titles or text. Never identify a window by PID alone.
+static intptr_t frontWindow(NSArray *windows, pid_t pid) {
+    for (NSDictionary *entry in windows) {
+        if ([entry[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pid ||
+            [entry[(__bridge NSString *)kCGWindowLayer] intValue] != 0 ||
+            [entry[(__bridge NSString *)kCGWindowAlpha] doubleValue] <= 0) continue;
+        return [entry[(__bridge NSString *)kCGWindowNumber] unsignedIntValue];
+    }
+    return 0;
+}
+
+bool at_clipboard_focus(ATFocus *out) {
+    @autoreleasepool {
+        intptr_t epoch = atomic_load(&activation);
+        if (!capture(out, NULL)) return false;
+        if (out->pid == getpid() || (out->window < 0 && out->element < 0)) return true;
+        if (NSEvent.pressedMouseButtons != 0) return false;
+        NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+        intptr_t number = frontWindow(windows, (pid_t)out->pid);
+        if (number <= 0 || epoch != atomic_load(&activation) ||
+            NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier != out->pid) return false;
+        *out = (ATFocus){number, epoch, out->pid};
+        return true;
+    }
 }
 
 static int32_t utf8(NSString *value, uint8_t *out, size_t cap) {
@@ -131,14 +160,48 @@ int32_t at_selected(ATFocus expected, bool draft, uint8_t *out, size_t cap) {
     }
 }
 
-bool at_held(uint16_t key, bool shift) {
+// Match the physical positions used by Carbon RegisterEventHotKey.
+static int virtualKey(uint8_t key) {
+    static const uint8_t letters[] = {0,11,8,2,14,3,5,4,34,38,40,37,46,45,31,35,12,15,1,17,32,9,13,7,16,6};
+    static const uint8_t digits[] = {29,18,19,20,21,23,22,26,28,25};
+    static const uint8_t functions[] = {122,120,99,118,96,97,98,100,101,109,103,111};
+    if (key >= 'A' && key <= 'Z') return letters[key - 'A'];
+    if (key >= '0' && key <= '9') return digits[key - '0'];
+    if (key >= 112 && key <= 123) return functions[key - 112];
+    return -1;
+}
+
+// Each Carbon shortcut is tracked separately, including different modifiers
+// on the same key. If physical state is observable, require it for this hold.
+enum { ATReleased, ATEventOnly, ATPhysical };
+static atomic_int keyState[124][16];
+
+void at_key_event(uint8_t key, uint8_t mods, bool pressed) {
+    int code = virtualKey(key);
+    if (code < 0 || mods > 15) return;
+    bool observable = pressed && (CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,
+        (CGKeyCode)code) || at_trusted(false) || CGPreflightListenEventAccess());
+    atomic_store(&keyState[key][mods], !pressed ? ATReleased : (observable ? ATPhysical : ATEventOnly));
+}
+
+bool at_held(uint8_t key, uint8_t mods) {
+    int code = virtualKey(key);
+    if (code < 0 || mods > 15) return false;
     CGEventSourceStateID state = kCGEventSourceStateCombinedSessionState;
     CGEventFlags flags = CGEventSourceFlagsState(state);
-    CGEventFlags required = kCGEventFlagMaskCommand | kCGEventFlagMaskAlternate;
-    if (shift) required |= kCGEventFlagMaskShift;
-    if (key == 'D') required |= kCGEventFlagMaskControl;
-    return (key == 'D' || key == 'V') && (flags & required) == required &&
-           CGEventSourceKeyState(state, key == 'D' ? 2 : 9);
+    CGEventFlags required = 0;
+    if (mods & 1) required |= kCGEventFlagMaskControl;
+    if (mods & 2) required |= kCGEventFlagMaskAlternate;
+    if (mods & 4) required |= kCGEventFlagMaskShift;
+    if (mods & 8) required |= kCGEventFlagMaskCommand;
+    if ((flags & required) != required) return false;
+    int observation = atomic_load(&keyState[key][mods]);
+    if (observation == ATReleased) return false;
+    if (!CGEventSourceKeyState(state, (CGKeyCode)code)) return observation == ATEventOnly;
+    if (observation == ATEventOnly) {
+        atomic_compare_exchange_strong(&keyState[key][mods], &observation, ATPhysical);
+    }
+    return observation != ATReleased;
 }
 
 bool at_button(bool keyboard) {
@@ -300,6 +363,7 @@ bool at_watch(intptr_t window, void (*lock)(void)) {
     [workspace addObserverForName:NSWorkspaceDidActivateApplicationNotification object:nil queue:queue
                         usingBlock:^(NSNotification *note){
         (void)note;
+        atomic_fetch_add(&activation, 1);
         if (panel.visible && body.text.length) at_hide();
     }];
     return [NSDistributedNotificationCenter.defaultCenter

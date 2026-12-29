@@ -13,10 +13,10 @@ use tauri::AppHandle;
 const VIEW_LIMIT: Duration = Duration::from_secs(15);
 const SELECTION_LIMIT: Duration = Duration::from_millis(750);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Source {
-    Selection { shift: bool },
-    Clipboard { shift: bool },
+    Selection { key: u8, mods: u8 },
+    Clipboard { key: u8, mods: u8 },
     File { keyboard: bool },
     ClipboardButton { keyboard: bool },
 }
@@ -45,7 +45,7 @@ impl Gate {
         if !self.unlocked.load(Ordering::Acquire) {
             return None;
         }
-        let focus = platform::focus()?;
+        let focus = current_focus(source)?;
         #[cfg(target_os = "macos")]
         if !focus.stable() {
             return None;
@@ -84,18 +84,30 @@ impl Gate {
     }
 }
 
+fn current_focus(source: Source) -> Option<platform::Focus> {
+    #[cfg(target_os = "macos")]
+    if matches!(source, Source::Clipboard { .. }) {
+        return platform::clipboard_focus();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = source;
+    platform::focus()
+}
+
 fn valid_input(ticket: Ticket) -> bool {
     if ticket.started.elapsed() >= VIEW_LIMIT {
         return false;
     }
     let held = match ticket.source {
-        Source::Selection { shift } => platform::key_down(u16::from(b'D'), shift),
-        Source::Clipboard { shift } => platform::key_down(u16::from(b'V'), shift),
+        Source::Selection { key, mods } | Source::Clipboard { key, mods } => {
+            platform::key_down(key, mods)
+        }
         Source::File { keyboard } | Source::ClipboardButton { keyboard } => {
             platform::file_input_down(keyboard)
         }
     };
-    held && platform::focus() == Some(ticket.focus) && ticket.started.elapsed() < VIEW_LIMIT
+    held && current_focus(ticket.source) == Some(ticket.focus)
+        && ticket.started.elapsed() < VIEW_LIMIT
 }
 
 fn hide(app: &AppHandle, gate: &Arc<Gate>, id: u32) {
@@ -124,11 +136,7 @@ pub fn end(app: &AppHandle, gate: &Arc<Gate>, id: u32) {
 pub fn release(app: &AppHandle, gate: &Arc<Gate>, source: Source) {
     let id = gate.active.lock().ok().and_then(|ticket| {
         let ticket = (*ticket)?;
-        let same = matches!(
-            (ticket.source, source),
-            (Source::Selection { .. }, Source::Selection { .. })
-                | (Source::Clipboard { .. }, Source::Clipboard { .. })
-        );
+        let same = ticket.source == source;
         same.then_some(ticket.id)
     });
     if let Some(id) = id {
@@ -213,7 +221,7 @@ pub fn begin(
         .name("aigis-view-source".into())
         .spawn(move || {
             let packet = match source {
-                Source::Selection { shift } => read_selection(&actor.gate, ticket)
+                Source::Selection { .. } => read_selection(&actor.gate, ticket)
                     .and_then(|raw| wire::decode_text(&raw).map_err(|_| SelectionError::Format))
                     .map_err(|error| {
                         #[cfg(feature = "local-diagnostics")]
@@ -228,7 +236,7 @@ pub fn begin(
                             },
                             ticket.started.elapsed(),
                         );
-                        error.hint(shift)
+                        error.hint(&crate::clipboard_hint(&read_app))
                     }),
                 Source::Clipboard { .. } | Source::ClipboardButton { .. } => {
                     read_clipboard(&actor.gate, ticket)

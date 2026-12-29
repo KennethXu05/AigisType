@@ -16,7 +16,9 @@ use windows::Win32::{
         },
     },
     UI::{
-        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_MENU, VK_SHIFT},
+        Input::KeyboardAndMouse::{
+            GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+        },
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
             GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetWindowLongPtrW,
@@ -75,10 +77,14 @@ pub fn focus() -> Option<Focus> {
     }
 }
 
-pub fn key_down(key: u16, shift: bool) -> bool {
+pub fn key_down(key: u8, mods: u8) -> bool {
     // SAFETY: these are individual modifier and registered shortcut keys.
     let down = |key| unsafe { GetAsyncKeyState(i32::from(key)) < 0 };
-    down(key) && down(VK_CONTROL.0) && down(VK_MENU.0) && (!shift || down(VK_SHIFT.0))
+    down(u16::from(key))
+        && (mods & 1 == 0 || down(VK_CONTROL.0))
+        && (mods & 2 == 0 || down(VK_MENU.0))
+        && (mods & 4 == 0 || down(VK_SHIFT.0))
+        && (mods & 8 == 0 || down(VK_LWIN.0) || down(VK_RWIN.0))
 }
 
 pub fn file_input_down(keyboard: bool) -> bool {

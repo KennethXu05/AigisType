@@ -4,6 +4,8 @@
 )]
 
 mod engine;
+mod hotkeys;
+use hotkeys::{Bindings, Hotkeys};
 mod metrics;
 mod outbound;
 #[cfg(windows)]
@@ -28,7 +30,7 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_dialog::DialogExt;
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{Shortcut, ShortcutState};
 
 fn from_main(window: &WebviewWindow) -> Result<()> {
     if window.label() == "main" {
@@ -395,6 +397,10 @@ fn end_file_view(
 #[tauri::command]
 fn window_ready(window: WebviewWindow) -> Result<()> {
     from_main(&window)?;
+    window
+        .state::<Hotkeys>()
+        .editing
+        .store(false, std::sync::atomic::Ordering::Release);
     metrics::ready();
     #[cfg(feature = "ci-smoke")]
     {
@@ -419,6 +425,48 @@ fn window_ready(window: WebviewWindow) -> Result<()> {
     Ok(())
 }
 
+#[tauri::command]
+fn edit_hotkeys(
+    window: WebviewWindow,
+    app: AppHandle,
+    actor: State<'_, Actor>,
+    open: bool,
+) -> Result<()> {
+    from_main(&window)?;
+    app.state::<Hotkeys>()
+        .editing
+        .store(open, std::sync::atomic::Ordering::Release);
+    if open {
+        view::clear_all(&app, &actor.gate);
+        actor.outbound.reset(None);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn save_hotkeys(window: WebviewWindow, app: AppHandle, keys: Bindings) -> Result<()> {
+    from_main(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings = app.state::<Hotkeys>();
+        if !settings.editing() {
+            return Err("请先打开快捷键设置。".into());
+        }
+        let result = settings.save(&app, keys);
+        engine::changed(&app);
+        result
+    })
+    .await
+    .map_err(|_| "快捷键保存失败。".to_owned())?
+}
+
+fn clipboard_hint(app: &AppHandle) -> String {
+    let settings = app.state::<Hotkeys>().settings();
+    if settings.conflicts.iter().any(|id| id == "V") {
+        return "新设置的剪贴板查看键（请先解决快捷键冲突）".into();
+    }
+    settings.keys[3].label()
+}
+
 fn shortcut_handler(
     app: &AppHandle,
     key: &Shortcut,
@@ -427,12 +475,31 @@ fn shortcut_handler(
     let Some(actor) = app.try_state::<Actor>() else {
         return;
     };
-    let shift = key.mods.contains(Modifiers::SHIFT);
-    let source = match key.key {
-        Code::KeyD => Some(view::Source::Selection { shift }),
-        Code::KeyV => Some(view::Source::Clipboard { shift }),
+    let settings = app.state::<Hotkeys>();
+    let Some((action, chord)) = settings.lookup(key) else {
+        return;
+    };
+    // A registered chord may be intercepted before the webview sees keydown.
+    if settings.editing() {
+        if event.state() == ShortcutState::Pressed {
+            let _ = app.emit_to(
+                EventTarget::webview_window("main"),
+                "aigis-key-preview",
+                chord,
+            );
+        }
+        return;
+    }
+    let (key, mods) = (chord.key, chord.mods);
+    let source = match action {
+        "D" => Some(view::Source::Selection { key, mods }),
+        "V" => Some(view::Source::Clipboard { key, mods }),
         _ => None,
     };
+    #[cfg(target_os = "macos")]
+    if source.is_some() {
+        platform::key_event(key, mods, event.state() == ShortcutState::Pressed);
+    }
     if event.state() == ShortcutState::Released {
         if let Some(source) = source {
             view::release(app, &actor.gate, source);
@@ -450,15 +517,21 @@ fn shortcut_handler(
             .load(std::sync::atomic::Ordering::Acquire)
         {
             #[cfg(target_os = "macos")]
-            if !platform::focus().is_some_and(platform::Focus::stable) {
-                popup::notice(app, "无法确认焦点，请在联系人窗口按住查看剪贴板密文".into());
+            if matches!(source, view::Source::Selection { .. })
+                && !platform::focus().is_some_and(platform::Focus::stable)
+            {
+                let fallback = clipboard_hint(app);
+                popup::notice(app, format!("无法读取选区。请复制密文，按住 {fallback}"));
                 return;
             }
-            view::begin(app, &actor, source, None);
+            let started = view::begin(app, &actor, source, None);
+            if cfg!(target_os = "macos") && started.is_none() {
+                popup::notice(app, "请按住完整组合键，或在联系人窗口按住查看密文".into());
+            }
         } else {
             show_main(app, true);
         }
-    } else if key.key == Code::KeyE {
+    } else if action == "E" {
         if actor
             .gate
             .unlocked
@@ -468,18 +541,22 @@ fn shortcut_handler(
         } else {
             show_main(app, true);
         }
-    } else if key.key == Code::KeyK {
+    } else if action == "K" {
         show_main(app, true);
     }
 }
 
 fn tray(app: &AppHandle, profile: &std::path::Path) -> tauri::Result<()> {
+    let shortcuts = MenuItem::with_id(app, "shortcuts", "快捷键设置…", true, None::<&str>)?;
     let contacts = MenuItem::with_id(app, "contacts", "联系人与导入", true, None::<&str>)?;
     let lock = MenuItem::with_id(app, "lock", "立即锁定", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "锁定并退出", true, None::<&str>)?;
     let update = MenuItem::with_id(app, "update", "检查更新…", true, None::<&str>)?;
     let automatic = updates::setup(app, profile)?;
-    let menu = Menu::with_items(app, &[&contacts, &lock, &update, &automatic, &quit])?;
+    let menu = Menu::with_items(
+        app,
+        &[&contacts, &shortcuts, &lock, &update, &automatic, &quit],
+    )?;
     let mut builder = TrayIconBuilder::with_id("aigis-tray")
         .menu(&menu)
         .tooltip("AigisType")
@@ -500,6 +577,10 @@ fn tray(app: &AppHandle, profile: &std::path::Path) -> tauri::Result<()> {
         })
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "contacts" => show_main(app, false),
+            "shortcuts" => {
+                show_main(app, false);
+                let _ = app.emit_to(EventTarget::webview_window("main"), "aigis-shortcuts", ());
+            }
             "lock" => {
                 if let Some(actor) = app.try_state::<Actor>() {
                     actor.force_lock(app);
@@ -626,6 +707,8 @@ fn main() {
             end_file_view,
             window_ready,
             request_accessibility,
+            edit_hotkeys,
+            save_hotkeys,
             restore_backup,
         ])
         .setup(move |app| {
@@ -655,47 +738,9 @@ fn main() {
             let main = main.incognito(true);
             let main = main.build()?;
             popup::initialize()?;
-            let mut conflicts = Vec::new();
-            if !no_hotkeys {
-                let mods = if cfg!(target_os = "macos") {
-                    Modifiers::SUPER
-                } else {
-                    Modifiers::CONTROL
-                } | Modifiers::ALT
-                    | if shift {
-                        Modifiers::SHIFT
-                    } else {
-                        Modifiers::empty()
-                    };
-                for (key, name) in [
-                    (Code::KeyE, "E"),
-                    (Code::KeyD, "D"),
-                    (Code::KeyV, "V"),
-                    (Code::KeyK, "K"),
-                ] {
-                    // Leave the macOS Dock shortcut alone.
-                    let mods = if cfg!(target_os = "macos") && key == Code::KeyD {
-                        mods | Modifiers::CONTROL
-                    } else {
-                        mods
-                    };
-                    if app
-                        .global_shortcut()
-                        .register(Shortcut::new(Some(mods), key))
-                        .is_err()
-                    {
-                        conflicts.push(name.to_owned());
-                    }
-                }
-            }
-            let actor = Actor::spawn(
-                root.clone(),
-                app.handle().clone(),
-                shift,
-                conflicts,
-                no_hotkeys,
-            )
-            .map_err(std::io::Error::other)?;
+            app.manage(Hotkeys::start(app.handle(), &root, shift, no_hotkeys));
+            let actor =
+                Actor::spawn(root.clone(), app.handle().clone()).map_err(std::io::Error::other)?;
             let lock_app = app.handle().clone();
             let lock_actor = actor.clone();
             if !platform::watch_session(

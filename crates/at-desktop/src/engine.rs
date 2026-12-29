@@ -23,7 +23,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Emitter, EventTarget};
+use tauri::{AppHandle, Emitter, EventTarget, Manager};
 
 #[cfg(feature = "ci-smoke")]
 #[path = "../../../tests/p43_desktop.rs"]
@@ -57,13 +57,7 @@ pub struct Actor {
 }
 
 impl Actor {
-    pub fn spawn(
-        root: PathBuf,
-        app: AppHandle,
-        shift: bool,
-        conflicts: Vec<String>,
-        no_hotkeys: bool,
-    ) -> Result<Self> {
+    pub fn spawn(root: PathBuf, app: AppHandle) -> Result<Self> {
         let (tasks, work) = mpsc::sync_channel::<Task>(24);
         let gate = Arc::new(Gate::default());
         let want_lock = Arc::new(AtomicBool::new(false));
@@ -78,14 +72,13 @@ impl Actor {
         thread::Builder::new()
             .name("aigis-profile".into())
             .spawn(move || {
-                let mut engine =
-                    match Engine::new(root, gate, outbound, app, shift, conflicts, no_hotkeys) {
-                        Ok(engine) => engine,
-                        Err(error) => {
-                            let _ = ready.send(Err(error));
-                            return;
-                        }
-                    };
+                let mut engine = match Engine::new(root, gate, outbound, app) {
+                    Ok(engine) => engine,
+                    Err(error) => {
+                        let _ = ready.send(Err(error));
+                        return;
+                    }
+                };
                 let _ = ready.send(Ok(()));
                 loop {
                     if want_lock.swap(false, Ordering::AcqRel) {
@@ -158,9 +151,6 @@ pub struct Engine {
     app: AppHandle,
     gate: Arc<Gate>,
     outbound: Arc<crate::outbound::Outbound>,
-    shift: bool,
-    conflicts: Vec<String>,
-    no_hotkeys: bool,
     last_used: Option<Instant>,
     pairings: HashMap<HandshakeId, PairingView>,
     staged: Option<Import>,
@@ -186,9 +176,8 @@ pub struct Snapshot {
     pub identity: Option<String>,
     pub contacts: Vec<Contact>,
     pub pending: Vec<Pending>,
-    pub shift: bool,
-    pub conflicts: Vec<String>,
-    pub no_hotkeys: bool,
+    #[serde(flatten)]
+    pub hotkeys: crate::hotkeys::Settings,
     pub macos: bool,
     pub accessibility: bool,
 }
@@ -302,9 +291,6 @@ impl Engine {
         gate: Arc<Gate>,
         outbound: Arc<crate::outbound::Outbound>,
         app: AppHandle,
-        shift: bool,
-        conflicts: Vec<String>,
-        no_hotkeys: bool,
     ) -> Result<Self> {
         fs::create_dir_all(&root).map_err(|_| "资料目录不可写。请先解压至可写目录。".to_owned())?;
         let profile = Profile::existing(&root.join("profile.sqlite")).map_err(pp)?;
@@ -314,9 +300,6 @@ impl Engine {
             app,
             gate,
             outbound,
-            shift,
-            conflicts,
-            no_hotkeys,
             last_used: None,
             pairings: HashMap::new(),
             staged: None,
@@ -454,9 +437,7 @@ impl Engine {
             identity: None,
             contacts: Vec::new(),
             pending: Vec::new(),
-            shift: self.shift,
-            conflicts: self.conflicts.clone(),
-            no_hotkeys: self.no_hotkeys,
+            hotkeys: self.app.state::<crate::hotkeys::Hotkeys>().settings(),
             macos: cfg!(target_os = "macos"),
             #[cfg(windows)]
             accessibility: false,
@@ -666,7 +647,8 @@ impl Engine {
         if !platform::accessibility() {
             return Err("框选需要辅助功能权限，也可直接点「写消息」。".into());
         }
-        if self.no_hotkeys || self.conflicts.iter().any(|k| k == "E") {
+        let keys = self.app.state::<crate::hotkeys::Hotkeys>().settings();
+        if keys.no_hotkeys || keys.conflicts.iter().any(|k| k == "E") {
             return Err("加密快捷键不可用，请先解决冲突。".into());
         }
         let contact = self

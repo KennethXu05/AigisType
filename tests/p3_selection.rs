@@ -91,7 +91,7 @@ fn position_failure_codes_are_distinct_and_do_not_override_safety_checks() {
         (NoPosition, "D05B"),
         (Outside, "D05C"),
     ] {
-        assert!(err.hint(true).starts_with(code));
+        assert!(err.hint("Ctrl+Shift+P").starts_with(code));
         assert_eq!(verify_position(Err(err), || None), Err(err));
     }
     for err in [
@@ -157,8 +157,8 @@ fn reject_multiple_empty_or_unrelated_selections() {
     assert_eq!(inside(-5, -1), Err(Outside));
     assert_eq!(inside(-3, 0), Ok(()));
     assert_eq!(inside(-3, 9), Ok(()));
-    assert!(Format.hint(true).contains("Ctrl+Alt+Shift+V"));
-    assert!(Empty.hint(false).contains("Ctrl+Alt+V"));
+    assert!(Format.hint("Ctrl+Shift+P").contains("Ctrl+Shift+P"));
+    assert!(Empty.hint("⌥⌘F8").contains("⌥⌘F8"));
 }
 
 #[test]

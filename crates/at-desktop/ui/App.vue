@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
+import Hotkeys from './Hotkeys.vue'
+import { parts, actions, type Chord, type KeySettings } from './hotkeys'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 
@@ -7,10 +9,10 @@ type Contact = { id: string; sid: string; revision: number; label: string; alias
 type ContactRow = Contact & { waiting?: boolean; hint?: string }
 type Pair = { h: string; code: string; sid: string; fingerprint: string; state: string }
 type Preview = { kind: 'init' | 'response' | 'direct'; fingerprint: string | null }
-type Snapshot = { unlocked: boolean; exists: boolean; profile: string; identity: string | null; contacts: Contact[]; pending: Pair[]; shift: boolean; conflicts: string[]; no_hotkeys: boolean; macos: boolean; accessibility: boolean }
+type Snapshot = KeySettings & { unlocked: boolean; exists: boolean; profile: string; identity: string | null; contacts: Contact[]; pending: Pair[]; accessibility: boolean }
 
 const desktop = getCurrentWebviewWindow()
-const initial: Snapshot = { unlocked: false, exists: true, profile: '', identity: null, contacts: [], pending: [], shift: false, conflicts: [], no_hotkeys: false, macos: false, accessibility: false }
+const initial: Snapshot = { unlocked: false, exists: true, profile: '', identity: null, contacts: [], pending: [], keys: [], defaults: [], invalid_keys: false, conflicts: [], no_hotkeys: false, macos: false, accessibility: false }
 const state = ref<Snapshot>(initial)
 const status = ref('')
 const error = ref(false)
@@ -40,9 +42,37 @@ const modal = ref<HTMLDialogElement | null>(null)
 const confirmText = ref('')
 let confirmResolver: ((accepted: boolean) => void) | null = null
 
-const hotkey = (key: string) => state.value.macos
-  ? (key === 'D' ? '⌃' : '') + '⌥' + (state.value.shift ? '⇧' : '') + '⌘' + key
-  : 'Ctrl+Alt+' + (state.value.shift ? 'Shift+' : '') + key
+const shortcuts = ref<InstanceType<typeof Hotkeys> | null>(null)
+const configuring = ref(false)
+let switching = false
+function hotkey(action: string) {
+  const value = state.value
+  return parts(value.keys[actions.indexOf(action)], value.macos).join(value.macos ? '' : '+')
+}
+async function openKeys() {
+  if (switching || configuring.value || modal.value?.open || busy.value) return
+  switching = true
+  try {
+    endHold()
+    if (!ready.value) await refresh()
+    await invoke('edit_hotkeys', { open: true })
+    configuring.value = true
+  } catch (e) { report(e) }
+  finally { switching = false }
+}
+async function closeKeys(saved: boolean) {
+  if (switching) return
+  switching = true
+  try {
+    await invoke('edit_hotkeys', { open: false })
+    configuring.value = false
+    if (saved) {
+      await refresh()
+      note(state.value.no_hotkeys ? '快捷键已保存，正常启动时生效。' : '快捷键已保存并生效。')
+    }
+  } catch (e) { report(e) }
+  finally { switching = false }
+}
 const established = computed(() => state.value.contacts.filter(contact => contact.active))
 const externalAvailable = computed(() => !state.value.no_hotkeys && !state.value.conflicts.includes('E')
   && (!state.value.macos || state.value.accessibility))
@@ -188,6 +218,8 @@ function resolveConfirm(accepted: boolean) {
 }
 
 async function closeContacts() {
+  if (configuring.value) { shortcuts.value?.cancel(); return }
+  if (switching) return
   if (busy.value) return
   if (recipient.value) back()
   search.value = ''
@@ -279,8 +311,12 @@ onMounted(async () => {
     touch()
     softRefresh()
   })
+  void desktop.listen('aigis-shortcuts', () => { void openKeys() })
+  void desktop.listen<Chord>('aigis-key-preview', e => {
+    if (document.hasFocus()) shortcuts.value?.record(e.payload)
+  })
   void desktop.listen('aigis-changed', softRefresh)
-  void desktop.listen('aigis-locked', () => { clearPrivate(); note('已锁定。'); softRefresh() })
+  void desktop.listen('aigis-locked', () => { shortcuts.value?.cancel(); clearPrivate(); note('已锁定。'); softRefresh() })
   void desktop.listen('aigis-close-request', () => { void closeContacts() })
   void desktop.listen<Preview>('aigis-import', event => { preview.value = event.payload })
   void desktop.listen<string>('aigis-error', event => report(event.payload))
@@ -297,6 +333,7 @@ onMounted(async () => {
 
 <template>
   <div class="shell" @pointerdown="touch" @keydown="touch" @keydown.esc="!$event.isComposing && !modal?.open && (recipient ? back() : closeContacts())">
+    <Hotkeys v-if="configuring" ref="shortcuts" :settings="state" @close="closeKeys" />
     <header>
       <svg width="32" height="38" viewBox="0 0 32 38" aria-hidden="true">
         <path d="M16 1 31 7v11q0 11-15 19Q1 29 1 18V7Z" fill="#c4efda"/>
@@ -304,14 +341,20 @@ onMounted(async () => {
       </svg>
       <strong>AigisType</strong>
       <span class="profile-name" :title="state.profile">{{ state.profile }}</span>
-      <button v-if="state.unlocked" class="lock" @click="discard(); invoke('lock').catch(report)">
+      <button class="lock keys-open" :disabled="busy || !ready" @click="openKeys">
+        <svg width="20" height="16" viewBox="0 0 20 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <rect x="1" y="1.5" width="18" height="13" rx="2.5"/><path d="M4 5h2m1.5 0h2m1.5 0h2m1.5 0H16M4 8h2m1.5 0h2m1.5 0h2m1.5 0H16M6 11h8"/>
+        </svg>快捷键
+      </button>
+      <button v-if="state.unlocked" class="lock lock-now" @click="discard(); invoke('lock').catch(report)">
         <svg width="17" height="19" viewBox="0 0 18 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
           <rect x="2" y="8" width="14" height="11" rx="2"/><path d="M5 8V5a4 4 0 0 1 8 0v3"/>
         </svg>锁定
       </button>
     </header>
     <main>
-      <div v-if="!recipient && state.conflicts.length" role="status" class="warning">被占用的快捷键：{{ state.conflicts.map(hotkey).join('、') }}。仍可点「写消息」。</div>
+      <div v-if="state.invalid_keys" class="warning">快捷键配置无效，已使用默认值。请打开「快捷键」重新保存。</div>
+      <div v-if="!recipient && state.conflicts.length" role="status" class="warning">被占用的快捷键：{{ state.conflicts.map(hotkey).join('、') }}。请点上方「快捷键」修改。</div>
       <div v-if="!recipient && state.no_hotkeys" class="warning">未注册全局快捷键，仍可写消息和导入文件。</div>
       <div v-if="status" class="status" :class="{ failed: error }" role="status">{{ status }}</div>
 
@@ -354,13 +397,13 @@ onMounted(async () => {
         </div>
         <section v-if="state.macos" class="mac-tools" aria-label="Mac 快捷操作">
           <div v-if="!state.no_hotkeys && !state.accessibility" class="warning">
-            可直接点「写消息」。只有读取其他应用的选区才需要辅助功能权限。
+            「写消息」和复制后按住查看无需授权。框选操作需要辅助功能权限。
             <button class="link" :disabled="busy" @click="execute('request_accessibility')">请求授权</button>
           </div>
           <div class="row">
             <button class="quiet" @pointerdown.left.prevent="startHold(false, true)" @pointerleave="endHold"
               @keydown.space.prevent="!$event.repeat && startHold(true, true)" @keyup.space.prevent="endHold">按住查看剪贴板密文</button>
-            <small v-if="!state.no_hotkeys">复制后按住 {{ hotkey('V') }}</small>
+            <small v-if="!state.no_hotkeys">在聊天窗口复制后按住 {{ hotkey('V') }}</small>
           </div>
           <small v-if="!state.no_hotkeys">选人 {{ hotkey('K') }} · 框选加密 {{ hotkey('E') }} · 框选查看 {{ hotkey('D') }}</small>
         </section>
@@ -398,7 +441,7 @@ onMounted(async () => {
           </template>
           <template v-else>
             <p v-if="pair.state === 'READY_A'">点下方联系人的「写消息」，加密第一条测试消息。</p>
-            <p v-else-if="pair.state === 'WAIT_FIRST_B'">复制对方发来的完整 AT2. 密文，按住 <kbd>{{ state.macos ? '查看剪贴板密文' : hotkey('V') }}</kbd> 查看。读到原文后可点「写消息」回复。</p>
+            <p v-else-if="pair.state === 'WAIT_FIRST_B'">复制对方发来的完整 AT2. 密文，按住 <kbd>{{ state.macos && (state.no_hotkeys || state.conflicts.includes('V')) ? '查看剪贴板密文' : hotkey('V') }}</kbd> 查看。读到原文后可点「写消息」回复。</p>
             <p v-else>复制对方回复的完整 AT2. 密文，按住 <kbd>{{ hotkey('V') }}</kbd> 查看并完成配对。</p>
             <button class="quiet" :disabled="busy" @click="confirmPair(pair, false)">取消配对</button>
           </template>

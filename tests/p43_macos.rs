@@ -15,6 +15,32 @@ fn cancelled_selection_never_enters_ax_and_non_packets_never_write() {
     assert_eq!(selected_text(stale, || Err(Timeout)), Err(Timeout));
     assert!(clipboard_write(0, "fixture", 0).is_err());
     assert!(clipboard_write(0, &format!("AT2.{}", "a".repeat(1497)), 0).is_err());
-    assert!(Unsupported.hint(true).contains("⌥⇧⌘V"));
-    assert!(Unsupported.hint(false).contains("⌥⌘V"));
+    assert!(Unsupported.hint("Ctrl+Shift+P").contains("Ctrl+Shift+P"));
+    assert!(Unsupported.hint("⌥⌘F8").contains("⌥⌘F8"));
+}
+
+#[test]
+fn external_reveal_needs_a_window_and_focus_token() {
+    let external = Focus {
+        window: 12,
+        element: 0,
+        pid: std::process::id() as isize + 1,
+    };
+    assert!(!external.stable());
+    assert!(Focus {
+        element: 1,
+        ..external
+    }
+    .stable());
+    assert!(Focus {
+        window: -1,
+        element: -3,
+        ..external
+    }
+    .stable());
+    assert!(!Focus {
+        window: -1,
+        ..external
+    }
+    .stable());
 }

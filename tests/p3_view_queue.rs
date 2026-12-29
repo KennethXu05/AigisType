@@ -7,6 +7,9 @@ extern crate self as tauri;
 
 use std::sync::{atomic::Ordering, mpsc, Arc};
 
+fn clipboard_hint(_: &AppHandle) -> String {
+    unreachable!()
+}
 mod view {
     include!("../crates/at-desktop/src/view.rs");
 
@@ -15,8 +18,20 @@ mod view {
             .map(|s| s.0)
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn background(gate: &Gate, clipboard: bool) -> Option<Ticket> {
+        let source = if clipboard {
+            Source::Clipboard { key: b'J', mods: 9 }
+        } else {
+            Source::Selection { key: b'J', mods: 9 }
+        };
+        gate.start(source).map(|s| s.0)
+    }
+
     pub fn request(gate: &Gate) -> Ticket {
-        gate.start(Source::Selection { shift: false }).unwrap().0
+        gate.start(Source::Selection { key: b'R', mods: 5 })
+            .unwrap()
+            .0
     }
 }
 
@@ -54,7 +69,13 @@ mod win {
             child: CHILD.get(),
         })
     }
-    pub fn key_down(_: u16, _: bool) -> bool {
+    pub fn clipboard_focus() -> Option<Focus> {
+        Some(Focus {
+            window: 11,
+            child: CHILD.get() + 1,
+        })
+    }
+    pub fn key_down(_: u8, _: u8) -> bool {
         HELD.get()
     }
     pub fn file_input_down(_: bool) -> bool {
@@ -68,7 +89,7 @@ mod win {
         FocusChanged,
     }
     impl SelectionError {
-        pub fn hint(&self, _: bool) -> String {
+        pub fn hint(&self, _: &str) -> String {
             unreachable!()
         }
     }
@@ -133,7 +154,15 @@ mod engine {
 
 #[test]
 fn queued_result_rechecks_input_focus_lock_and_request_before_display() {
-    for scenario in ["held", "release", "child", "lock", "cancel", "replace"] {
+    for scenario in [
+        "held",
+        "release",
+        "child",
+        "lock",
+        "cancel",
+        "other-mods",
+        "replace",
+    ] {
         win::HELD.set(true);
         win::CHILD.set(1);
         popup::SHOWS.set(0);
@@ -149,7 +178,10 @@ fn queued_result_rechecks_input_focus_lock_and_request_before_display() {
             "release" => win::HELD.set(false),
             "child" => win::CHILD.set(2),
             "lock" => gate.unlocked.store(false, Ordering::Release),
-            "cancel" => view::release(&app, &gate, view::Source::Selection { shift: false }),
+            "other-mods" => {
+                view::release(&app, &gate, view::Source::Selection { key: b'R', mods: 3 })
+            }
+            "cancel" => view::release(&app, &gate, view::Source::Selection { key: b'R', mods: 5 }),
             "replace" => {
                 view::request(&gate);
             }
@@ -158,7 +190,7 @@ fn queued_result_rechecks_input_focus_lock_and_request_before_display() {
         pending();
         assert_eq!(
             popup::SHOWS.get(),
-            usize::from(scenario == "held"),
+            usize::from(matches!(scenario, "held" | "other-mods")),
             "{scenario}"
         );
     }
@@ -183,4 +215,18 @@ fn clipboard_button_requires_continuous_hold_and_visible_owner() {
         win::HELD.set(false);
         assert!(!gate.valid(ticket));
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn clipboard_with_no_ax_does_not_enable_selection_or_survive_window_change() {
+    let gate = view::Gate::default();
+    gate.unlocked.store(true, Ordering::Release);
+    win::HELD.set(true);
+    win::CHILD.set(0);
+    assert!(view::background(&gate, false).is_none());
+    let ticket = view::background(&gate, true).unwrap();
+    assert!(gate.valid(ticket));
+    win::CHILD.set(2);
+    assert!(!gate.valid(ticket));
 }

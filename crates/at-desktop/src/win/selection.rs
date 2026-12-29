@@ -48,7 +48,7 @@ use SelectionError::*;
 type Read<T> = Result<T, SelectionError>;
 
 impl SelectionError {
-    pub fn hint(self, shift: bool) -> String {
+    pub fn hint(self, key: &str) -> String {
         let reason = match self {
             Unsupported => "D01 未取得文本选区接口。",
             Empty => "D02 未读到选中文字。",
@@ -62,11 +62,6 @@ impl SelectionError {
             Timeout => "D08 读取选区超时。",
             Busy => "D09 上次读取尚未结束。",
             Format => "D10 选中文字不是完整的 AT2 密文。",
-        };
-        let key = if shift {
-            "Ctrl+Alt+Shift+V"
-        } else {
-            "Ctrl+Alt+V"
         };
         format!("{reason}\n请复制整条密文，再按住 {key}。")
     }

@@ -52,6 +52,8 @@ def smoke(exe, shift=False):
             raise RuntimeError(f"desktop smoke did not finish, status {result.returncode}")
         if not all((Path(folder) / p / "profile.sqlite").is_file() for p in ("fresh", "fresh/peer")):
             raise RuntimeError("missing independent profiles")
+    assert b"PASS shortcut swap, rebind and restore" in result.stdout
+    print("PASS shortcut swap, rebind and restore")
     print(PASS.decode("ascii"))
     if "AT_RELEASE_VERIFY" in os.environ:
         assert b"PASS release metadata and all three signed packages" in result.stdout

@@ -113,3 +113,9 @@ dialog .row { justify-content: flex-end; }
 .counter { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; font-size: 12px; color: var(--muted); margin: 7px 0 16px; font-variant-numeric: tabular-nums; }
 .counter.over { color: #9c362a; }
 .composer p { font-size: 13px; color: var(--muted); line-height: 1.6; margin: 12px 0 0; }
+
+@media (max-width: 455px) {
+  header { padding: 14px 16px; gap: 6px; }
+  header strong { font-size: 20px; }
+  .lock { gap: 4px; padding: 5px; }
+}
